@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import csv
 import sqlite3
-import sys
 import threading
 import time
 from pathlib import Path
@@ -63,6 +62,36 @@ class _NullStore:
 
     def export_csv(self, out_path, limit=None):  # noqa: ANN001, ANN201, D102
         raise RuntimeError("历史库不可用（目录只读？），无法导出")
+
+    def export_xlsx(self, out_path, limit=None):  # noqa: ANN001, ANN201, D102
+        # G-审计 M11：降级实现此前缺 export_xlsx——历史窗"导出 Excel"
+        # 在只读目录降级态会 AttributeError 崩（不是友好提示）
+        raise RuntimeError("历史库不可用（目录只读？），无法导出")
+
+
+# 电子表格公式注入防护（G-安全细节）：以 = + - @ 开头的单元格文本会被
+# Excel/WPS 当公式执行（=HYPERLINK(...)、=cmd|...）。导出前加单引号前缀
+# 使其按文本显示。只处理字符串；纯数字（含负号）不动。
+# R19 低-14：lstrip 会剥掉 \t/\r，把它们列进前缀表是死分支——
+# 前导空白（含 tab/CR）后跟公式字符同样危险，lstrip 判定已覆盖
+_FORMULA_PREFIX = ("=", "+", "-", "@")
+
+
+# XML 1.0 不允许的控制字符（openpyxl 遇到会直接抛 IllegalCharacterError）
+_XML_ILLEGAL = __import__("re").compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
+def _safe_cell(v):
+    """导出单元格文本防公式注入：危险前缀的字符串前加 "'" 并保留原值。
+
+    R18 低-6：前导空白后跟 = + - @ 同样会被 Excel 当公式（先 trim 再判）；
+    同时去掉 XML 非法控制字符（xlsx 导出不中断）。"""
+    if isinstance(v, str):
+        body = _XML_ILLEGAL.sub("", v)
+        if body.lstrip().startswith(_FORMULA_PREFIX):
+            return "'" + body
+        return body
+    return v
 
 
 class HistoryStore:
@@ -130,18 +159,8 @@ class HistoryStore:
     # ---------- 导出 ----------
     def export_csv(self, out_path: str | Path, limit: int | None = None) -> int:
         """导出全部/最近 limit 条到 CSV（UTF-8-BOM），统一按时间正序（旧→新）。"""
-        if limit:
-            rows = self.recent(limit=limit)
-            rows.reverse()  # recent 返回新→旧，反转统一为旧→新
-        else:
-            with self._lock:
-                rows_raw = self._conn.execute(
-                    "SELECT id,ts,source_lang,target_lang,speaker,original,translation,latency_ms"
-                    " FROM history ORDER BY id ASC"
-                ).fetchall()
-            keys = ("id", "ts", "source_lang", "target_lang", "speaker",
-                    "original", "translation", "latency_ms")
-            rows = [dict(zip(keys, r)) for r in rows_raw]
+        # G-低：与 xlsx 共用 _export_rows（旧版内联重复同一段查询/排序）
+        rows = self._export_rows(limit)
         out = Path(out_path)
         out.parent.mkdir(parents=True, exist_ok=True)
         n = 0
@@ -150,9 +169,11 @@ class HistoryStore:
             w.writerow(["时间", "源语种", "目标语种", "原文", "译文", "延迟ms"])
             for r in rows:
                 w.writerow([
-                    time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(r["ts"])),
-                    r["source_lang"], r["target_lang"],
-                    r["original"] or "", r["translation"] or "",
+                    time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(r["ts"]))
+                    if r["ts"] is not None else "",   # R21 低-5：与 xlsx 同口径
+                    _safe_cell(r["source_lang"] or ""), _safe_cell(r["target_lang"] or ""),
+                    _safe_cell(r["original"] or ""),
+                    _safe_cell(r["translation"] or ""),
                     "" if r["latency_ms"] is None else r["latency_ms"],
                 ])
                 n += 1
@@ -201,10 +222,10 @@ class HistoryStore:
             ts = r["ts"]
             ws.append([
                 datetime.fromtimestamp(ts) if ts is not None else None,
-                r["source_lang"] or "",
-                r["target_lang"] or "",
-                r["original"] or "",
-                r["translation"] or "",
+                _safe_cell(r["source_lang"] or ""),
+                _safe_cell(r["target_lang"] or ""),
+                _safe_cell(r["original"] or ""),
+                _safe_cell(r["translation"] or ""),
                 "" if r["latency_ms"] is None else r["latency_ms"],
             ])
             ws.cell(row=ws.max_row, column=1).number_format = date_style

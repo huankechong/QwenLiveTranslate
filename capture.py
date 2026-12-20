@@ -73,13 +73,14 @@ class AudioCapture:
         self.sample_rate = sample_rate
         self._pa = None
         self._stream = None
+        self._loop_channels = 1
 
     # ---------- 内部 ----------
     def _open_mic(self):
         return self._pa.open(
             format=pyaudio.paInt16,
             channels=1,
-            rate=16000 if self.sample_rate == 16000 else self.sample_rate,
+            rate=self.sample_rate,
             input=True,
             input_device_index=self.input_device_index,  # None=默认麦克风
             frames_per_buffer=int(self.sample_rate * 0.1),  # 100ms
@@ -91,27 +92,65 @@ class AudioCapture:
             dev = self._pa.get_default_wasapi_loopback()["index"]
         info = self._pa.get_device_info_by_index(dev)
         loop_rate = int(info.get("defaultSampleRate", 48000))
+        # G-审计 M15：旧版硬编码 channels=1——部分设备/驱动（尤其
+        # 共享模式下的多声道输出）只接受设备原生声道数，打开即
+        # OSError(-9997)/Invalid sample rate 或只拿到第一声道。
+        # R18-M8：按设备原生 maxInputChannels 打开（不再钳到 2——5.1/7.1
+        # 设备同样只认原生声道数），读回后由 _downmix_to_mono 统一转单声道
+        ch = int(info.get("maxInputChannels", 1) or 1)
+        self._loop_channels = max(1, ch)
         return self._pa.open(
             format=pyaudio.paInt16,
-            channels=1,
+            channels=self._loop_channels,
             rate=loop_rate,          # loopback 常为 48k，需重采样到 16k
             input=True,
             input_device_index=dev,
             frames_per_buffer=int(loop_rate * 0.1),  # 100ms
         ), loop_rate
 
-    def _resample(self, pcm: bytes, src_rate: int, dst_rate: int) -> bytes:
-        """简单线性重采样（整数倍场景直接抽样，否则线性插值）。"""
-        n = len(pcm) // 2
-        if n == 0:
+    @staticmethod
+    def _downmix_to_mono(pcm: bytes, channels: int) -> bytes:
+        """多声道 16bit PCM → 单声道（各声道取平均，防削波）。"""
+        if channels <= 1:
+            return pcm
+        import array
+        src = array.array("h")
+        src.frombytes(pcm[: len(pcm) // (2 * channels) * 2 * channels])
+        if not src:
             return b""
+        frames = len(src) // channels
+        out = array.array("h", [0]) * frames
+        if channels == 2:
+            a, b = src[0::2], src[1::2]
+            for i in range(frames):
+                out[i] = (a[i] + b[i]) // 2
+        else:
+            for i in range(frames):
+                base = i * channels
+                out[i] = sum(src[base:base + channels]) // channels
+        return out.tobytes()
+
+    def _resample(self, pcm: bytes, src_rate: int, dst_rate: int) -> bytes:
+        """重采样到目标采样率。
+
+        整数倍抽取（48k→16k、96k→16k）按组取均值（G-低：旧版逐采样
+        浮点插值，48k→16k 每 100ms 帧跑 4800 次 Python 循环；组均值
+        既是 C 级切片 sum 又捎带抗混叠）；非整数倍走线性插值。"""
         if src_rate == dst_rate:
             return pcm
         import array
         src = array.array("h")
-        src.frombytes(pcm)
-        if len(src) == 0:
+        src.frombytes(pcm[: len(pcm) // 2 * 2])
+        n = len(src)
+        if n == 0:
             return b""
+        if src_rate % dst_rate == 0 and src_rate // dst_rate > 1:
+            factor = src_rate // dst_rate
+            out = array.array("h", (
+                sum(src[i:i + factor]) // factor
+                for i in range(0, n - factor + 1, factor)
+            ))
+            return out.tobytes()
         step = src_rate / dst_rate
         out_len = int(n / step)
         out = array.array("h")
@@ -130,17 +169,28 @@ class AudioCapture:
     # ---------- 对外 ----------
     def start(self):
         self._pa = pyaudio.PyAudio()
-        if self.source == "loopback":
-            self._stream, self._loop_rate = self._open_loopback()
-        else:
-            self._stream = self._open_mic()
-            self._loop_rate = self.sample_rate
+        try:
+            if self.source == "loopback":
+                self._stream, self._loop_rate = self._open_loopback()
+            else:
+                self._stream = self._open_mic()
+                self._loop_rate = self.sample_rate
+        except Exception:
+            # R18 低-11：打开失败时释放 PyAudio 实例（旧版泄漏 _pa）
+            try:
+                self._pa.terminate()
+            except Exception:  # noqa: BLE001
+                pass
+            self._pa = None
+            raise
 
     def read_chunk(self) -> bytes:
         """读一帧（约100ms）目标采样率 16bit/mono bytes；loopback 自动重采样。"""
         data = self._stream.read(
             int(self._loop_rate * 0.1),
             exception_on_overflow=False)
+        if self.source == "loopback" and self._loop_channels > 1:
+            data = self._downmix_to_mono(data, self._loop_channels)
         if self._loop_rate != self.sample_rate:
             data = self._resample(data, self._loop_rate, self.sample_rate)
         return data
@@ -149,6 +199,9 @@ class AudioCapture:
         if self._stream is not None:
             try:
                 self._stream.stop_stream()
+            except Exception:  # noqa: BLE001
+                pass   # R21 低-5：stop_stream 抛异常不得跳过 close
+            try:
                 self._stream.close()
             finally:
                 self._stream = None

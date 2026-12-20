@@ -24,7 +24,7 @@
 |---|---|
 | **深/浅双主题** | 标题栏 ☀/🌙 一键切换（记忆偏好）：teal→sky 渐变强调色（#14B8A6→#0EA5E9，主按钮/滑杆/选中态）+ 冷调青灰中性色阶；全控件文字居中；字幕窗恒深色保证叠视频可读 |
 | 图形控制台 | 来源（麦克风/系统声音）、**源语言（自动识别/德/英/中/日/法/西/俄）**与目标语种点选即存，一键启停，状态实时显示 |
-| Key 管理 | 控制台内直接粘贴保存 key（密码框可显显隐，存本地 settings.json；留空回退环境变量）。一体化：`DASHSCOPE_API_KEY`；分离式：引擎卡片内按引擎独立配 key（同厂商 ASR/翻译自动同步），或环境变量 `SILICONFLOW_API_KEY` / `ZHIPU_API_KEY` |
+| Key 管理 | 控制台内直接粘贴保存 key（密码框可显显隐，存本地 settings.json；留空回退环境变量）。一体化：`DASHSCOPE_API_KEY`；分离式：引擎卡片内「识别 Key / 翻译 Key」分别配（同厂商自动同步、跨厂商独立填），或环境变量 `SILICONFLOW_API_KEY` / `ZHIPU_API_KEY` |
 | 字幕清理 | **🗑 清空字幕**按钮 / 快捷键 Ctrl+Alt+Backspace，一键清除当前+历史字幕条 |
 | 实时同传 | 语音 → 原文（ASR）→ 译文，双语同屏流式刷新 |
 | **断线自愈** | 意外断开自动重连（5s/15s/45s 退避 ×3），重连期间字幕保留、可随时手动接管；多屏按所在屏钳制 |
@@ -36,9 +36,9 @@
 | 生词本 | 句终自动采集生词（智能去噪：词频前 5000 已会词不收，实测去噪 75%）；高频排序即复习优先级；**一键导出 Anki TSV**（word + 出处句 + 释义） |
 | 翻译历史 | **🕘 历史**按钮打开历史窗：SQLite 落库每句终稿（时间/语种/原文/译文/延迟），双击行复制译文，一键导出 Excel(.xlsx)（真日期单元格+样式列宽，Excel 打开不乱）/ CSV（UTF-8-BOM），可清空 |
 | 窗口位置记忆 | 字幕窗拖到哪，下次启动在哪（松手即存 settings.json；含屏幕边界校验） |
-| 显示延迟 | **⚡ 显示延迟**开关：字幕窗左上角实时显示每句翻译延迟（speech_started → 译文终稿，毫秒） |
+| 显示延迟 | **⚡ 显示延迟**开关：字幕窗左上角实时显示每句翻译延迟（静音断句 speech_stopped → 译文终稿，毫秒，不含说话时长） |
 | 双来源 | 麦克风（对话/口语练习）/ 系统声音 loopback（网课/视频/会议），运行中热切换自动重连 |
-| 设置持久化 | settings.json 自动保存（**不存 key**），下次启动记住全部偏好 |
+| 设置持久化 | settings.json 自动保存（key 仅在本机 settings.json，已 git 忽略；留空则走环境变量），下次启动记住全部偏好 |
 
 ## 1. 申请 API Key（付费模型，注意限流）
 
@@ -63,7 +63,7 @@ pip install -r requirements.txt
 ## 3. 运行
 
 ### 方式一：exe（推荐）
-从 [Releases](../../releases) 下载 `QwenLiveTranslate.exe`（64MB 单文件，无需 Python 环境）。
+从 [Releases](../../releases) 下载 `QwenLiveTranslate.exe`（约 72MB 单文件，无需 Python 环境）。
 - 前提：系统环境变量 `DASHSCOPE_API_KEY` 已 setx（用户级即可）
 - 首次启动比脚本慢几秒（自解压）；settings.json 存在 exe 同目录
 - 换电脑：拷 exe + 在新机 setx key 即可
@@ -74,7 +74,7 @@ pip install -r requirements.txt
 ### 从源码打包 exe
 ```powershell
 pip install pyinstaller
-pyinstaller --noconfirm --clean --onefile --windowed --name QwenLiveTranslate --add-data "config.py;." --add-data "theme.py;." --add-data "app.ico;." --icon app.ico main.py
+pyinstaller --noconfirm --clean --onefile --windowed --name QwenLiveTranslate --add-data "config.py;." --add-data "theme.py;." --add-data "app.ico;." --add-data "freq_words.txt;." --icon app.ico main.py
 ```
 
 ---
@@ -128,6 +128,9 @@ qwen-livetranslate/
 ├── overlay.py           # 悬浮双语字幕窗（连续速录+句数裁剪+位置记忆+延迟角标+点击穿透）
 ├── history.py           # 翻译历史 SQLite 存储（线程安全+CSV/xlsx 双格式导出）
 ├── history_view.py      # 历史查看窗（表格/复制/导出/清空）
+├── vocabulary.py        # 生词本存储（Unicode 词提取 / 停用词+词频双层去噪 / Anki TSV）
+├── vocab_view.py        # 生词本浏览窗（最近/高频/搜索/删除/导出）
+├── freq_words.txt       # 内置词频表（google-10000，9894 词）
 ├── settings.py          # 设置持久化 settings.json（key 白名单落盘；exe 旁存储）
 ├── config.py            # 静态配置（端点/采样参数/热键）
 ├── theme.py             # 主题引擎（深/浅 token + QSS 生成 + 几何图标）
@@ -141,6 +144,8 @@ qwen-livetranslate/
 ├── requirements-dev.txt # 开发/测试依赖（pytest、pyinstaller）
 ├── README.en.md         # 英文版 README
 ├── CHANGELOG.md         # 更新日志（Keep a Changelog 格式）
+├── HANDOFF.md           # 交接文档（架构 / 流程 / 坑 / 红线）
+├── ci_judge.py          # CI 测试裁决器（读 pytest 输出判绿）
 ├── LICENSE / CONTRIBUTING.md / CODE_OF_CONDUCT.md
 └── .gitignore / .gitattributes
 ```
@@ -176,9 +181,9 @@ qwen-livetranslate/
 
 ## 隐私说明
 
-- API key 仅存本机（环境变量或 settings.json），不经过任何第三方服务器，直连阿里云 DashScope
-- 翻译历史存本地 SQLite（`translation_history.db`），不上传
-- 音频仅实时推流至 DashScope 做识别翻译，不落盘
+- API key 仅存本机（环境变量或 settings.json），不经过任何第三方服务器，直连所选引擎服务商：一体化为阿里云 DashScope；分离式为硅基流动（识别/翻译）与智谱 GLM（翻译）
+- 翻译历史与生词本存本地 SQLite（`translation_history.db` / `vocabulary.db`），不上传
+- 音频仅实时推流至所选引擎做识别翻译，不落盘
 
 ## 开发与测试
 

@@ -10,8 +10,23 @@
 
 from __future__ import annotations
 
+import atexit
 import os
+import shutil
 import tempfile
+
+# 图标 PNG 目录（G-安全细节：旧版把固定名 PNG 直接写进 %TEMP%——多用户
+# 共享机器上可被预先占位/篡改（符号链接攻击），且退出后永不清理留垃圾）。
+# 改为进程启动时 mkdtemp 建私有目录（系统随机名），退出时 atexit 清。
+_ICON_DIR: str | None = None
+
+
+def _icon_dir() -> str:
+    global _ICON_DIR
+    if _ICON_DIR is None or not os.path.isdir(_ICON_DIR):
+        _ICON_DIR = tempfile.mkdtemp(prefix="qlt_icons_")
+        atexit.register(lambda d=_ICON_DIR: shutil.rmtree(d, ignore_errors=True))
+    return _ICON_DIR
 
 
 def eye_icons(t: dict) -> dict:
@@ -38,8 +53,7 @@ def eye_icons(t: dict) -> dict:
         p.setPen(pen)
         p.setBrush(Qt.NoBrush)
         if kind == "open":
-            # 杏仁形：上下两段弧
-            path = QPainterPath()
+            # 杏仁形：上下两段弧（R19 低-18：删死赋值 path）
             top = QPainterPath()
             top.moveTo(2.5, 6)
             top.quadTo(9, 0.5, 15.5, 6)
@@ -60,7 +74,7 @@ def eye_icons(t: dict) -> dict:
             p.drawPath(path)
         p.end()
         path_str = os.path.join(
-            tempfile.gettempdir(),
+            _icon_dir(),
             f"qlt_eye_{kind}_{t['name']}_{t['fg_dim'].lstrip('#')}.png",
         )
         pm.save(path_str, "PNG")
@@ -135,7 +149,7 @@ def sun_moon_icons(t: dict) -> dict:
     for kind, fn in (("sun", _sun), ("moon", _moon)):
         pm = fn()
         path_str = os.path.join(
-            tempfile.gettempdir(),
+            _icon_dir(),
             f"qlt_themeicon_{kind}_{t['name']}_{t['fg_dim'].lstrip('#')}.png",
         )
         pm.save(path_str, "PNG")
@@ -166,7 +180,7 @@ def _arrow_png(t: dict) -> str:
     ]))
     p.end()
     path = os.path.join(
-        tempfile.gettempdir(),
+        _icon_dir(),
         f"qlt_arrow_{t['name']}_{t['fg_dim'].lstrip('#')}.png",
     )
     pm.save(path, "PNG")
@@ -440,6 +454,13 @@ def history_qss(t: dict) -> str:
         font-family: {FONT}; font-size: 13px;
     }}
     QLabel#dim {{ color: {t['fg_dim']}; font-size: 11px; }}
+    QLineEdit {{
+        background: {t['surface2']}; color: {t['fg']};
+        border: 2px solid {t['border']};
+        border-radius: {R_CTRL}px; padding: 5px 9px;
+        selection-background-color: {t['accent_soft']};
+    }}
+    QLineEdit:focus {{ border: 2px solid {t['accent']}; }}
     QFrame#card, QTableWidget {{
         background: {t['surface']};
         border: 1px solid {t['border']};

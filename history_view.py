@@ -41,13 +41,19 @@ class HistoryWindow(QWidget):
         self.setWindowFlag(Qt.WindowStaysOnTopHint, True)
         self.resize(920, 560)
         self.init_ui()
-        self.retheme()
-        self.refresh()
+        self.retheme()   # R20-L7：retheme 内已 refresh，删去重复调用
 
     def retheme(self):
-        """按 settings.theme 应用样式（主题切换时由 console 联动调用）。"""
+        """按 settings.theme 应用样式（主题切换时由 console 联动调用）。
+
+        R19 低-18：原文列的 fg_dim 前景色是逐 item 设置的，QSS 换肤覆盖
+        不到——重刷表格让颜色跟随新主题。"""
         tk = theme.get(st.load().get("theme", "dark"))
         self.setStyleSheet(theme.history_qss(tk))
+        try:
+            self.refresh()
+        except Exception:  # noqa: BLE001
+            pass
 
     def init_ui(self):
         root = QVBoxLayout(self)
@@ -126,7 +132,7 @@ class HistoryWindow(QWidget):
         if text:
             QApplication.clipboard().setText(text)
             self.setWindowTitle("翻译历史 · 已复制译文 ✔")
-            QTimer.singleShot(1200, self._restore_title)
+            QTimer.singleShot(1200, self, self._restore_title)  # R18：绑定生命周期
 
     def _restore_title(self):
         """定时器回调：窗口可能已被用户关闭销毁，访问前必须防御。"""

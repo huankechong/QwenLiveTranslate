@@ -18,7 +18,7 @@ import ctypes.wintypes
 
 import theme
 
-from PySide6.QtCore import QEvent, QPoint, Qt, QTimer
+from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtCore import QPropertyAnimation, QEasingCurve
 from PySide6.QtGui import QFont, QFontMetrics, QGuiApplication
 from PySide6.QtGui import QTextCursor
@@ -63,7 +63,10 @@ def _set_click_through(hwnd: int, enable: bool):
 
 
 def _esc(s: str) -> str:
-    return (s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    # R19 低-18：换行先归一为空格——QTextBrowser 的 HTML 会把 \n 折叠，
+    # 前缀 diff 的转义体比较与实际渲染不一致会造成增量错位
+    return ((s or "").replace("\r", " ").replace("\n", " ")
+            .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
 
 
 def _line_h(px: int) -> int:
@@ -80,9 +83,10 @@ class CaptionOverlay(QWidget):
         self._click_through = False
         self._press_pos = None
         self._geo_save_timer = None
+        self._size_at_enter = (0, 0)  # WM_ENTERSIZEMOVE 记录，判定缩放 vs 纯移动
         # 流式状态：每块当前句的起始光标位（None=下一段从新起）
-        self._src_state = {"start": None, "speaker": None, "html": ""}
-        self._trn_state = {"start": None, "html": ""}
+        self._src_state = {"start": None, "speaker": None, "html": "", "body": "", "html_open": ""}
+        self._trn_state = {"start": None, "html": "", "body": "", "html_open": ""}
         # 延迟角标（show_latency 开时显示）
         self._latency_ms: int | None = None
         # 状态行基底文本（穿透标签由 _refresh_status 单独叠加）
@@ -144,6 +148,7 @@ class CaptionOverlay(QWidget):
         self.lay.addWidget(self.trn_browser)
 
         self.lbl_status = QLabel(" ")
+        self.lbl_status.setTextFormat(Qt.PlainText)  # R19 低-13：断线消息夹 HTML 不渲染
         self.lbl_status.setStyleSheet(
             f"color:#888888; font-size:10px; font-family:'{FONT_FAMILY}';"
         )
@@ -155,14 +160,38 @@ class CaptionOverlay(QWidget):
         self._restore_or_default_pos(screen)
 
     def _restore_or_default_pos(self, screen):
-        """优先恢复上次位置（含屏幕边界校验），否则默认右下角。"""
+        """优先恢复上次位置，否则默认右下角。
+
+        R19-M1：边界校验不能只用传入 screen（init_ui 在 move 前取到的永远
+        是主屏矩形）——先按记忆坐标查它实际落在哪块屏上再验证，都不命中
+        才回退主屏。"""
         x, y = self.cfg.get("win_x"), self.cfg.get("win_y")
         if x is not None and y is not None:
-            if 0 <= x <= screen.right() + 1 - 120 and 0 <= y <= screen.bottom() + 1 - 60:
+            geo = None
+            try:
+                from PySide6.QtCore import QPoint as _QP
+                # 用窗口中心点（而不是左上角）判断落在哪块屏
+                scr = QGuiApplication.screenAt(_QP(x + self.width() // 2,
+                                                   y + 40))
+                if scr is not None:
+                    geo = scr.availableGeometry()
+                else:
+                    for s in QGuiApplication.screens():
+                        g = s.availableGeometry()
+                        if g.contains(x + self.width() // 2, y + 40):
+                            geo = g
+                            break
+            except Exception:  # noqa: BLE001
+                geo = None
+            if geo is None:
+                geo = screen  # 屏拓扑变了（记忆屏已拔）：回退传入屏校验
+            if (geo.left() <= x <= geo.right() + 1 - 120
+                    and geo.top() <= y <= geo.bottom() + 1 - 60):
                 self.move(x, y)
                 return
         w = self.width()
-        self.move(max(0, screen.right() - w - 40), max(0, screen.bottom() - 280))
+        self.move(max(screen.left(), screen.right() - w - 40),
+                  max(screen.top(), screen.bottom() - 280))
 
     def _make_browser(self) -> QTextBrowser:
         b = QTextBrowser()
@@ -291,8 +320,8 @@ class CaptionOverlay(QWidget):
         # 钳制到屏幕内；记忆位置由 g.x()/g.y() 保持（只钳制，不重排锚点）
         g = self.geometry()
         self.move(
-            max(0, min(g.x(), screen.right() + 1 - width)),
-            max(0, min(g.y(), screen.bottom() + 1 - total)),
+            max(screen.left(), min(g.x(), screen.right() + 1 - width)),
+            max(screen.top(), min(g.y(), screen.bottom() + 1 - total)),
         )
 
     # ---------- 句子裁剪（整段化：按 sent_starts 起始位记录删整句） ----------
@@ -308,6 +337,10 @@ class CaptionOverlay(QWidget):
         """
         if limit <= 0:
             return
+        # R21 低-4：隐藏态（show_original=False 启动）viewport 高为 0，
+        # 高度约束会误裁到只剩 1 句——此时仅按句数限制
+        vp_h = browser.viewport().height()
+        height_constrained = browser.isVisible() and vp_h > 0
         doc = browser.document()
         starts = browser.property("sent_starts")
         starts = starts if isinstance(starts, list) else []
@@ -315,19 +348,21 @@ class CaptionOverlay(QWidget):
         while len(starts) > 1 and guard < 100:
             guard += 1
             doc_h = doc.size().height()
-            vp_h = browser.viewport().height()
-            fits = doc_h <= vp_h * 1.05 + 2
+            fits = (not height_constrained) or doc_h <= vp_h * 1.05 + 2
             if len(starts) <= limit and fits:
                 break
             # 保底：只剩最后一句时不再裁（单句超视口属显示问题，
             # 裁掉=字幕瞬间清空，比滚动更糟；句内滚动可见最新内容）
-            # 删最旧一句：从其起点到下一句起点（或文尾）
-            cut_from = starts[0]
-            cut_to = starts[1] if len(starts) > 1 else doc.characterCount() - 1
+            # 删最旧一句：从其起点到下一句起点（或文尾）；偏移量用
+            # 【钳制后的实际区间】计算（G-审计 M10：原式用未钳制的
+            # cut_to - cut_from，越界时与真实删除量不一致，后续
+            # sent_starts / state.start 会整体偏移）
+            end_pos = doc.characterCount() - 1
+            cut_from = min(starts[0], end_pos)
+            cut_to = min(starts[1] if len(starts) > 1 else end_pos, end_pos)
             cur = QTextCursor(doc)
-            cur.setPosition(min(cut_from, doc.characterCount() - 1))
-            cur.setPosition(min(cut_to, doc.characterCount() - 1),
-                            QTextCursor.KeepAnchor)
+            cur.setPosition(cut_from)
+            cur.setPosition(cut_to, QTextCursor.KeepAnchor)
             cur.removeSelectedText()
             removed = cut_to - cut_from
             starts = starts[1:]
@@ -349,13 +384,26 @@ class CaptionOverlay(QWidget):
         browser.setProperty("sent_starts", starts)
 
     # ---------- 流式写入 ----------
+    @staticmethod
+    def _split_span(html: str):
+        """拆 <span ...>BODY</span> → (开标签, 转义体 text)。非此结构返回 None。
+
+        R16-Antigravity H1：前缀 diff 必须比【转义体 text】而非整段 html——
+        旧实现拿带 </span> 的完整快照比前缀，`html.startswith(old_html)`
+        恒 False，每帧都退回整句重写，所谓"零闪烁 diff"从未生效。"""
+        open_end = html.find(">")
+        if open_end < 0 or not html.endswith("</span>"):
+            return None, None
+        return html[:open_end + 1], html[open_end + 1:-7]
+
     def _stream(self, browser: QTextBrowser, state: dict, html: str, new_para: bool,
                 plain_head: str = ""):
         """增量写入：句子连成整段（智能分隔），流式 delta 就地追加。
 
         防 flicker 关键：delta 到达时只 append 新增尾部（前缀 diff），
         绝不整段 KeepAnchor 重写——整段重排是高频 delta 下闪烁/
-        跳动的根源。state["html"] 缓存本句已写入的 HTML。"""
+        跳动的根源。state["html"] 缓存本句已写入的完整 HTML，
+        state["body"] 缓存其转义体（前缀比较对象）。"""
         doc = browser.document()
         cur = QTextCursor(doc)
         if state["start"] is None:
@@ -364,8 +412,16 @@ class CaptionOverlay(QWidget):
                 # 连成整段：句间智能空格（拉丁字母/数字粘连防护）
                 tail = doc.characterAt(doc.characterCount() - 2)
                 head_c = plain_head[0] if plain_head else ""
-                if (head_c and tail and tail.isascii() and tail.isalnum()
-                        and head_c.isascii() and head_c.isalnum()):
+
+                def _word_char(ch: str) -> bool:
+                    # R20-L4：认 Unicode 字母/数字（德 ü/法 é/西 ñ 等），
+                    # 排除 CJK（中日韩句间不需要空格）
+                    if not ch or not ch.isalnum():
+                        return False
+                    o = ord(ch)
+                    return not (0x4E00 <= o <= 0x9FFF or 0x3040 <= o <= 0x30FF
+                                or 0xAC00 <= o <= 0xD7AF)
+                if head_c and tail and _word_char(tail) and _word_char(head_c):
                     cur.insertText(" ")
             state["start"] = cur.position()
             # 记录本句起始位（裁剪按此删除整句）
@@ -374,45 +430,72 @@ class CaptionOverlay(QWidget):
             starts.append(state["start"])
             browser.setProperty("sent_starts", starts)
             state["html"] = ""  # 新句从零累积
+            state["body"] = ""
         else:
             cur.setPosition(state["start"], QTextCursor.MoveAnchor)
-        # 前缀 diff：只写入新增部分（delta 是本句 HTML 的完整快照）
-        old_html = state.get("html", "")
-        if html.startswith(old_html):
-            delta = html[len(old_html):]
+        # 前缀 diff：在转义体上比较（H1），只写入新增的转义尾部。
+        # 返回 True=走了增量追加，False=整句替换 fallback（测试断言用）
+        incremental = False
+        old_body = state.get("body", "")
+        open_tag, body = self._split_span(html)
+        first_frame = state.get("html", "") == ""
+        if (not first_frame and body is not None
+                and old_body is not None
+                and state.get("html_open") == open_tag
+                and body.startswith(old_body)):
+            delta = body[len(old_body):]
             state["html"] = html
+            state["body"] = body
+            incremental = True
             if delta:
                 cur.movePosition(QTextCursor.End)
-                cur.insertHtml(delta)
+                # Qt 的 insertHtml 会吞掉片段开头的空格（HTML 折叠规则），
+                # 所以增量走 insertText 插纯文本：光标在 span 内继承颜色，
+                # 前导空格也原样保留
+                import html as _html_mod
+                cur.insertText(_html_mod.unescape(delta))
         else:
-            # 快照不兼容（服务器改写了前缀）：退回整句替换保正确性
+            # 首帧 / 快照不兼容（服务器改写了前缀）：整句写入保正确性
             cur.movePosition(QTextCursor.End, QTextCursor.KeepAnchor)
             cur.insertHtml(html)
             state["html"] = html
+            state["body"] = body if body is not None else ""
+        state["html_open"] = open_tag
         sb = browser.verticalScrollBar()
         # 滚到底必须在【布局完成后】执行：insertHtml 后立即 setValue(max)
         # 拿到的是旧文档的 max（Qt 排版延迟到事件循环），新句首行会被
         # 滚出视口"遮住"，直到下一条 delta 才跳出来（用户实测报告）。
         # singleShot(0) 把滚动排到本轮事件循环的布局之后。
+        # G-审计 M10：定时器绑定 self 生命周期（context 重载）——窗口关闭
+        # 销毁后挂起回调会被 Qt 自动取消，不会对已删除的浏览器/滚动条
+        # 下手；仍保留 RuntimeError 防御（极端竞态）。
         def _scroll_bottom():
-            sb.setValue(sb.maximum())
-        QTimer.singleShot(0, _scroll_bottom)
+            try:
+                sb.setValue(sb.maximum())
+            except RuntimeError:  # noqa: PERF203
+                pass
+        QTimer.singleShot(0, self, _scroll_bottom)
+        return incremental
 
     def begin_utterance(self):
         """新句开始：两块的下一次写入各起新段。"""
         if self._src_state["start"] is not None or self._trn_state["start"] is not None:
-            self._src_state = {"start": None, "speaker": None, "html": ""}
-            self._trn_state = {"start": None, "html": ""}
+            self._src_state = {"start": None, "speaker": None, "html": "", "body": "", "html_open": ""}
+            self._trn_state = {"start": None, "html": "", "body": "", "html_open": ""}
 
     def set_source(self, speaker, text):
         # 注：qwen3.8 实际不下发说话人字段（speaker 恒 None），
         # 说话人标签功能已于 2026-09-20 移除；参数保留兼容调用方签名
+        if not text or not text.strip():
+            return  # R18 低-8 / R20-L3：空/纯空白首帧不写空 span（颜色继承丢失）
         html = f"<span style='color:#9EC9FF'>{_esc(text)}</span>"
         self._stream(self.src_browser, self._src_state, html, new_para=True,
                      plain_head=text)
         self._trim_lines(self.src_browser, int(self.cfg.get("display_sentences", 4)))
 
     def set_translation(self, text):
+        if not text or not text.strip():
+            return  # R18 低-8 / R20-L3：同 set_source
         html = f"<span style='color:#FFFFFF'>{_esc(text)}</span>"
         self._stream(self.trn_browser, self._trn_state, html, new_para=True,
                      plain_head=text)
@@ -420,12 +503,12 @@ class CaptionOverlay(QWidget):
 
     def finalize_utterance(self):
         # 段内容已就地写入，只需复位段起点（下句起新段）
-        self._src_state = {"start": None, "speaker": None, "html": ""}
-        self._trn_state = {"start": None, "html": ""}
+        self._src_state = {"start": None, "speaker": None, "html": "", "body": "", "html_open": ""}
+        self._trn_state = {"start": None, "html": "", "body": "", "html_open": ""}
 
     def finalize_src_utterance(self):
         """原文句终：只复位原文段状态（译文块独立节奏，互不影响）。"""
-        self._src_state = {"start": None, "speaker": None, "html": ""}
+        self._src_state = {"start": None, "speaker": None, "html": "", "body": "", "html_open": ""}
 
     def set_status(self, msg: str):
         # 基底与穿透标签分离：穿透中任何状态更新都不丢「👻穿透中(热键切回)」
@@ -442,8 +525,8 @@ class CaptionOverlay(QWidget):
         self.trn_browser.clear()
         self.src_browser.setProperty("sent_starts", [])
         self.trn_browser.setProperty("sent_starts", [])
-        self._src_state = {"start": None, "speaker": None, "html": ""}
-        self._trn_state = {"start": None, "html": ""}
+        self._src_state = {"start": None, "speaker": None, "html": "", "body": "", "html_open": ""}
+        self._trn_state = {"start": None, "html": "", "body": "", "html_open": ""}
 
     # ---------- 延迟角标 ----------
     def set_latency(self, ms: int | None):
@@ -508,11 +591,16 @@ class CaptionOverlay(QWidget):
                         if near_b:
                             return True, HTBOTTOM
                 elif msg.message == WM_EXITSIZEMOVE:
-                    # OS 缩放/移动循环结束（鼠标可能已松开，mouseButtons 探测
-                    # 不可靠）→ 此刻直接落盘几何
-                    self._persist_geometry()
+                    # OS 缩放/移动循环结束 → 此刻直接落盘几何。
+                    # G-审计 M10：纯移动不写 height。
+                    # R21 低-4：先停在飞防抖定时器（旧版 600ms 后再写一次）
+                    if self._geo_save_timer is not None:
+                        self._geo_save_timer.stop()
+                    moved_only = (self._size_at_enter == (self.width(), self.height()))
+                    self._persist_geometry(keep_height=moved_only)
                 elif msg.message == WM_ENTERSIZEMOVE:
                     # 进入缩放循环：取消可能在飞的防抖保存（结束时会统一存）
+                    self._size_at_enter = (self.width(), self.height())
                     if self._geo_save_timer is not None:
                         self._geo_save_timer.stop()
         except Exception:  # noqa: BLE001
@@ -562,18 +650,26 @@ class CaptionOverlay(QWidget):
                 self._geo_save_timer.start(600)
         return super().event(e)
 
-    def _persist_geometry(self):
+    def _persist_geometry(self, keep_height: bool = False):
         """把用户缩放/移动后的几何写回 settings（防抖后调用）。
 
-        宽度按 600~1400 钳制（与 settings.DEFAULTS 注释口径一致，
-        防极端拖拽把后续 apply_cfg 的 min(1400) 顶死）。"""
+        宽度钳制到 MIN_W..MAX_W_EXTRA（与窗口约束同口径，G-审计 M10：
+        原 600~1400 与 MIN_W=500/MAX_W_EXTRA=1600 不一致）。
+        keep_height=True：仅移动未改尺寸——不写 height，保住 height=None
+        的自适应模式。"""
         try:
             import settings as st
-            w = max(600, min(1400, self.width()))
-            h = self.height()
-            st.update(width=int(w), height=int(h), win_x=self.x(), win_y=self.y())
+            w = max(MIN_W, min(MAX_W_EXTRA, self.width()))
+            upd = {"width": int(w), "win_x": self.x(), "win_y": self.y()}
+            if not keep_height:
+                upd["height"] = int(self.height())
+            st.update(**upd)
             self.cfg["width"] = int(w)
-            self.cfg["height"] = int(h)
+            # R21 低-4：坐标同步进 cfg（旧版只写盘，下次 apply_cfg 用旧坐标）
+            self.cfg["win_x"] = self.x()
+            self.cfg["win_y"] = self.y()
+            if not keep_height:
+                self.cfg["height"] = int(self.height())
         except Exception:  # noqa: BLE001
             pass
 
@@ -595,9 +691,10 @@ class CaptionOverlay(QWidget):
     def resizeEvent(self, e):
         """OS 原生缩放驱动的高度变化分配给译文块。"""
         super().resizeEvent(e)
-        # 延迟到布局稳定后重分配（resize 中 height() 可能是旧值）
+        # 延迟到布局稳定后重分配（resize 中 height() 可能是旧值）。
+        # 绑定 self 生命周期（G-审计 M10：窗口销毁后挂起回调不执行）
         from PySide6.QtCore import QTimer as _QTimer
-        _QTimer.singleShot(0, self._relayout_browsers)
+        _QTimer.singleShot(0, self, self._relayout_browsers)
 
     # ---------- 拖动 & 穿透 & 隐藏 ----------
     def mousePressEvent(self, e):
@@ -607,11 +704,16 @@ class CaptionOverlay(QWidget):
 
     def mouseMoveEvent(self, e):
         if self._press_pos is not None and e.buttons() & Qt.LeftButton:
-            screen = self._current_screen_geo()
+            # R20-M6：按【鼠标全局位置】查目标屏（旧版按窗口当前中心查屏
+            # 并钳制——窗口永远越不过屏边界，根本拖不到副屏）
+            gp = e.globalPosition().toPoint()
+            scr = QGuiApplication.screenAt(gp)
+            screen = (scr.availableGeometry() if scr is not None
+                      else self._current_screen_geo())
             g = self.frameGeometry()
-            target = e.globalPosition().toPoint() - self._press_pos
-            x = max(0, min(target.x(), screen.right() + 1 - g.width()))
-            y = max(0, min(target.y(), screen.bottom() + 1 - g.height()))
+            target = gp - self._press_pos
+            x = max(screen.left(), min(target.x(), screen.right() + 1 - g.width()))
+            y = max(screen.top(), min(target.y(), screen.bottom() + 1 - g.height()))
             self.move(x, y)
 
     def mouseReleaseEvent(self, _e):
@@ -619,6 +721,8 @@ class CaptionOverlay(QWidget):
             try:
                 import settings as st
                 st.update(win_x=self.x(), win_y=self.y())
+                self.cfg["win_x"] = self.x()   # R21 低-4：cfg 同步
+                self.cfg["win_y"] = self.y()
             except Exception:  # noqa: BLE001
                 pass
         self._press_pos = None
@@ -668,17 +772,51 @@ class CaptionOverlay(QWidget):
         self._fade_to(0.0, hide_when_done=True)
 
     def _fade_to(self, target: float, hide_when_done: bool = False):
+        # G-审计 H2：原实现 start(DeleteWhenStopped) 且 finished 不清引用——
+        # 动画播完后 Qt 已销毁 C++ 对象，下次 _fade_to 的 stop() 抛
+        # RuntimeError（实测复现）。改：不交给 Qt 删，由我们复用一个
+        # 动画对象；stop() 前防御对象已被销毁的极端情形。
         if self._fade is not None:
-            self._fade.stop()
-        self._fade = QPropertyAnimation(self, b"windowOpacity", self)
-        self._fade.setDuration(150 if target > 0 else 120)
-        self._fade.setStartValue(self.windowOpacity())
-        self._fade.setEndValue(target)
-        self._fade.setEasingCurve(QEasingCurve.OutCubic)
+            try:
+                self._fade.stop()
+            except RuntimeError:
+                self._fade = None
+        if self._fade is None:
+            self._fade = QPropertyAnimation(self, b"windowOpacity", self)
+        anim = self._fade
+        if getattr(self, "_fade_hide_on", False):
+            try:
+                anim.finished.disconnect(self._on_fade_out_finished)
+            except (RuntimeError, TypeError):
+                pass
+            self._fade_hide_on = False
+        anim.setDuration(150 if target > 0 else 120)
+        anim.setStartValue(self.windowOpacity())
+        anim.setEndValue(target)
+        anim.setEasingCurve(QEasingCurve.OutCubic)
         if hide_when_done:
-            self._fade.finished.connect(self.hide)
-        self._fade.start(QPropertyAnimation.DeleteWhenStopped)
+            anim.finished.connect(self._on_fade_out_finished)
+            self._fade_hide_on = True
+        anim.start()
+
+    def _on_fade_out_finished(self):
+        # R21-M1：先清标志再 hide——旧版 finished 直连 self.hide，
+        # _fade_hide_on 永不复位，is_fading_out 淡出结束后仍 True
+        self._fade_hide_on = False
+        self.hide()
 
     @property
     def caption_hidden(self) -> bool:
         return not self.isVisible()
+
+    @property
+    def is_fading_out(self) -> bool:
+        """淡出隐藏动画进行中（R20-M5 / R21-M1：必须同时校验动画在跑——
+        旧版只看标志，淡出结束后标志未清导致恒 True）。"""
+        if not getattr(self, "_fade_hide_on", False):
+            return False
+        try:
+            return self._fade is not None and \
+                self._fade.state() == QPropertyAnimation.Running
+        except RuntimeError:
+            return False

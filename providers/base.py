@@ -15,7 +15,7 @@ on_disconnect(code, msg)——overlay/history/console 三层零感知的关键�
 from __future__ import annotations
 
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
@@ -69,7 +69,6 @@ class LiveEngine:
         返回 (ok, 用户可读消息)。基类默认实现：无独立测试通道的
         引擎只做 key 存在性检查（真连网由 connect 路径完成）。
         """
-        import os
         key = getattr(self, "_cfg_api_key", "") or ""
         if key:
             return True, "key 已配置（连接由启动验证）"

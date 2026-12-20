@@ -22,13 +22,38 @@ def _writable_dir(p: Path) -> bool:
         return False
 
 
+# 数据目录探测结果缓存（G-低：此前每次 _base_dir() 调用都在盘上建/删
+# 探测文件，而 record_sentence / history / vocabulary 每次落库都会走到）
+_BASE_DIR_CACHE: Path | None = None
+_BASE_DIR_LOCK = threading.Lock()
+
+
 def _base_dir() -> Path:
     """数据目录策略（第 11 轮审计 M1：exe 装进 Program Files 时写盘静默失败）。
 
     优先 exe 旁/脚本旁（绿色便携，历史行为）；目录只读时回退
     %APPDATA%\\QwenLiveTranslate（一次性迁移旧 settings.json，
     用户零感知）。crash.log / translation_history.db 同目录受益。
+    结果进程内缓存（目录归属不会在运行中变化；G-低：消除每次探测写盘）。
     """
+    global _BASE_DIR_CACHE
+    if _BASE_DIR_CACHE is not None:
+        return _BASE_DIR_CACHE
+    with _BASE_DIR_LOCK:
+        if _BASE_DIR_CACHE is not None:
+            return _BASE_DIR_CACHE
+        _BASE_DIR_CACHE = _detect_base_dir()
+        return _BASE_DIR_CACHE
+
+
+def _reset_base_dir_cache() -> None:
+    """测试/特殊场景手动失效缓存。"""
+    global _BASE_DIR_CACHE
+    with _BASE_DIR_LOCK:
+        _BASE_DIR_CACHE = None
+
+
+def _detect_base_dir() -> Path:
     if getattr(sys, "frozen", False):
         base = Path(sys.executable).parent
     else:
@@ -60,7 +85,7 @@ SETTINGS_PATH = _base_dir() / "settings.json"
 
 # 读-改-写序列互斥（第 8 轮审计 M2：UI 线程 update 与重连/worker 线程
 # resolve 交错时有丢失更新窗口；load/save 各自原子但序列不互斥）
-_RW_LOCK = threading.Lock()
+_RW_LOCK = threading.RLock()  # R18-M5：可重入（load 也持锁，mutate 内再调 load）
 
 DEFAULTS = {
     "source": "mic",            # mic | loopback
@@ -105,52 +130,252 @@ LANGUAGES = {
 SOURCE_LANGUAGES = {"auto": "自动识别", **LANGUAGES}
 
 
-def load() -> dict:
-    data = dict(DEFAULTS)
+# 数值字段合法区间（R18-M5：旧版只验类型不验范围/NaN——手改坏的
+# font_scale=NaN 会在 int() 处崩、bg_opacity=5 让背景全不透明）
+_RANGES = {
+    "font_scale": (0.7, 2.0),
+    "bg_opacity": (0.4, 1.0),
+    "width": (500, 1600),
+    "max_lines": (4, 12),
+    "display_sentences": (1, 10),
+    "vocab_freq_cutoff": (0, 50000),
+}
+
+
+def _clean_float(v, lo: float, hi: float, default: float) -> float:
+    import math
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return default
     try:
-        if SETTINGS_PATH.exists():
-            with open(SETTINGS_PATH, "r", encoding="utf-8") as f:
-                user = json.load(f)
-            for k in DEFAULTS:
-                if k in user:
-                    data[k] = user[k]
-    except Exception:  # noqa: BLE001
-        pass
-    return data
+        f = float(v)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    if not math.isfinite(f):
+        return default
+    return max(lo, min(hi, f))
+
+
+def _clean_int(v, lo: int, hi: int, default: int) -> int:
+    import math
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return default
+    try:
+        f = float(v)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    if not math.isfinite(f):
+        return default
+    return max(lo, min(hi, int(f)))
+
+
+def _clean_provider_configs(v) -> dict:
+    """嵌套清洗：{pid: [profile_dict, ...]}；丢弃非 dict 档/非 list 值。"""
+    out: dict = {}
+    if not isinstance(v, dict):
+        return out
+    for pid, profs in v.items():
+        if not isinstance(pid, str) or not isinstance(profs, list):
+            continue
+        cleaned = []
+        for p in profs:
+            if isinstance(p, dict):
+                prof = {}
+                for k, val in p.items():
+                    if not isinstance(k, str):
+                        continue
+                    # R20-M7：已知字符串字段强制 str（旧版放行 int/bool，
+                    # api_key:12345 会让 setText/.strip() 在启动即崩）
+                    if k in ("api_key", "base_url", "model", "ws_url",
+                             "voice", "prompt", "language"):
+                        if not isinstance(val, str):
+                            continue
+                    if isinstance(val, float):
+                        # R19-H3：NaN/Inf 会让 save() 的 allow_nan=False 抛
+                        # ValueError，此后所有设置写入静默失败
+                        import math
+                        if not math.isfinite(val):
+                            continue
+                    if isinstance(val, (str, int, float, bool)):
+                        prof[k] = val
+                cleaned.append(prof)
+            else:
+                cleaned.append({})  # 占位保住档位序号（下标对齐 provider_indices）
+        if cleaned:
+            out[pid] = cleaned
+    return out
+
+
+def _clean_provider_indices(v) -> dict:
+    out: dict = {}
+    if not isinstance(v, dict):
+        return out
+    for pid, idx in v.items():
+        if not isinstance(pid, str):
+            continue
+        try:
+            if isinstance(idx, bool):
+                raise ValueError
+            out[pid] = max(0, int(idx))
+        except (TypeError, ValueError, OverflowError):
+            continue
+    return out
+
+
+def _coerce(k, v):
+    """字段类型 + 范围校验（R18-M5：旧版只验顶层类型、无范围/NaN/嵌套清洗）。
+
+    规则：类型不符或越界/NaN → 回退 DEFAULTS[k]（数值越界夹紧到区间边界）；
+    provider_configs / provider_indices 做嵌套元素清洗。"""
+    d = DEFAULTS[k]
+    if k in ("height", "win_x", "win_y"):
+        # None 或有限数；坐标允许负数（副屏在主屏左/上方）
+        if v is None:
+            return None
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            return None
+        try:
+            f = float(v)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        import math
+        if not math.isfinite(f):
+            return None
+        iv = int(f)
+        return max(0, min(8000, iv)) if k == "height" else max(-20000, min(20000, iv))
+    if k == "provider_configs":
+        return _clean_provider_configs(v)
+    if k == "provider_indices":
+        return _clean_provider_indices(v)
+    if isinstance(d, bool):
+        if isinstance(v, bool):
+            return v
+        if isinstance(v, (int, float)) and v in (0, 1):
+            return bool(v)
+        return bool(d)
+    if k in _RANGES:
+        lo, hi = _RANGES[k]
+        if isinstance(d, int):
+            return _clean_int(v, int(lo), int(hi), int(d))
+        return _clean_float(v, float(lo), float(hi), float(d))
+    if isinstance(d, int):
+        return _clean_int(v, -10**9, 10**9, d)
+    if isinstance(d, float):
+        return _clean_float(v, -1e12, 1e12, d)
+    if isinstance(d, str):
+        return v if isinstance(v, str) else d
+    if isinstance(d, dict):
+        return v if isinstance(v, dict) else dict(d)
+    return v
+
+
+def load() -> dict:
+    # R18-M5：读也在 _RW_LOCK（RLock 可重入，供 mutate/update 内部调用）
+    with _RW_LOCK:
+        # R21-H2：深拷贝——旧版 dict(DEFAULTS) 浅拷贝让返回值的嵌套 dict
+        # 与全局 DEFAULTS 共享引用，mutate/UI 就地写直接脏化全局默认，
+        # 文件缺失回退默认时泄漏旧数据（跨配置/跨测试污染）
+        import copy
+        data = copy.deepcopy(DEFAULTS)
+        try:
+            if SETTINGS_PATH.exists():
+                with open(SETTINGS_PATH, "r", encoding="utf-8") as f:
+                    user = json.load(f)
+                if not isinstance(user, dict):
+                    return data
+                for k in DEFAULTS:
+                    if k in user:
+                        data[k] = _coerce(k, user[k])
+        except Exception:  # noqa: BLE001
+            pass
+        return data
 
 
 def save(data: dict):
     """原子写盘：先写临时文件再 os.replace——直接 open("w") 会在写入
     瞬间截断原文件，崩溃/断电时 settings.json 变空文件，全部设置丢失
-    （第 7 轮审计 H1）。"""
+    （第 7 轮审计 H1）。R18-M5：PermissionError 短退避重试 3 次。
+    R21 低-5：单独调用也持 _RW_LOCK（RLock 可重入，update/mutate 内调不炸）。"""
+    with _RW_LOCK:
+        _save_locked(data)
+
+
+def _save_locked(data: dict):
     import os
     import tempfile
+    import time as _time
     try:
         payload = {k: data.get(k) for k in DEFAULTS}
         fd, tmp = tempfile.mkstemp(
             dir=str(SETTINGS_PATH.parent), suffix=".tmp")
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(payload, f, ensure_ascii=False, indent=2)
-            os.replace(tmp, SETTINGS_PATH)  # 原子替换，无截断窗口
+                json.dump(payload, f, ensure_ascii=False, indent=2,
+                          allow_nan=False)
+            for attempt in range(3):
+                try:
+                    os.replace(tmp, SETTINGS_PATH)  # 原子替换，无截断窗口
+                    break
+                except PermissionError:
+                    if attempt == 2:
+                        raise
+                    _time.sleep(0.02 * (attempt + 1))
+            # R21-H3：invalidate_freq_cache 移到 update/mutate 释放 _RW_LOCK
+            # 之后触发——save 在锁内回调 vocabulary 会与其 _FREQ_LOCK 形成
+            # AB-BA 锁序反转死锁（_freq_cutoff 持 _FREQ_LOCK 调 st.load）
         except Exception:  # noqa: BLE001
             try:
                 os.unlink(tmp)
             except OSError:
                 pass
             raise
+    except Exception as e:  # noqa: BLE001
+        # R19-H3：旧版完全静默——配置档混入 NaN 等非法值时，之后所有设置
+        # 改动都无声丢失。至少留一行 stderr 痕迹（不打断 UI）
+        try:
+            import sys as _sys
+            print(f"[settings] WARNING: save failed: {e!r}", file=_sys.stderr)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _notify_settings_saved() -> None:
+    """落盘后通知（R21-H3：必须在释放 _RW_LOCK 后调用，防 AB-BA 死锁）。"""
+    try:
+        import sys as _sys
+        _v = _sys.modules.get("vocabulary")
+        if _v is not None and hasattr(_v, "invalidate_freq_cache"):
+            _v.invalidate_freq_cache()
     except Exception:  # noqa: BLE001
         pass
 
 
 def update(**kwargs) -> dict:
+    """单键/多键更新（整份快照写回；只允许顶层 DEFAULTS 键）。"""
     with _RW_LOCK:
         data = load()
         for k, v in kwargs.items():
             if k in DEFAULTS:
-                data[k] = v
+                data[k] = _coerce(k, v)   # R21 低-5：入参也过类型/范围校验
         save(data)
-        return data
+    _notify_settings_saved()
+    return data
+
+
+def mutate(fn) -> tuple[dict, bool]:
+    """持锁的读-改-写（G-审计 H4）：fn(data) 就地修改，返回 bool 表示
+    是否真的有变化。返回 (新数据, 是否变化)。
+
+    与 update(**) 的区别：嵌套结构（provider_configs / provider_indices）
+    可以局部改字段而不是整包覆盖，且整个读改写在同一把 _RW_LOCK 内
+    完成——UI 线程与重连/采集线程交错时不会把对方的改动回滚。"""
+    with _RW_LOCK:
+        data = load()
+        changed = bool(fn(data))
+        if changed:
+            save(data)
+    if changed:
+        _notify_settings_saved()   # R21-H3：锁外通知
+    return data, changed
 
 
 def resolve_provider_cfg(pid: str) -> dict:
@@ -165,16 +390,20 @@ def resolve_provider_cfg(pid: str) -> dict:
 
 
 def _resolve_provider_cfg_unlocked(pid: str) -> dict:
+    """只取【档】本身（不做顶层 key 预填）。
+
+    R19-H2：旧版对 qwen 会把顶层 api_key 提前塞进 prof["api_key"]，导致
+    providers._resolve 的 env_keys 永远轮不到（档内已非空）。第三级回退
+    统一由 providers._resolve 在 env_keys 之后做。"""
     data = load()
     profiles = (data.get("provider_configs") or {}).get(pid) or []
     if profiles:
-        idx = int((data.get("provider_indices") or {}).get(pid, 0) or 0)
+        idx = (data.get("provider_indices") or {}).get(pid, 0)
+        try:
+            idx = int(idx or 0)
+        except (TypeError, ValueError):
+            idx = 0
         idx = max(0, min(idx, len(profiles) - 1))
-        prof = dict(profiles[idx])
-        # qwen 档内未填 key 时回退旧顶层 key（平滑迁移）
-        if pid == "qwen_livetranslate" and not prof.get("api_key"):
-            prof["api_key"] = data.get("api_key") or ""
-        return prof
-    if pid == "qwen_livetranslate":
-        return {"api_key": data.get("api_key") or ""}
+        prof = profiles[idx]
+        return dict(prof) if isinstance(prof, dict) else {}
     return {}

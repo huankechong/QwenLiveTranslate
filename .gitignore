@@ -8,6 +8,20 @@ translation_history.db
 translation_history.db-shm
 translation_history.db-wal
 
+# 生词库及其 WAL 伴生文件（G-审计 M13：旧版只忽略主库，-shm/-wal 漏网）
+vocabulary.db
+vocabulary.db-shm
+vocabulary.db-wal
+
+# 运行时日志与 CI 输出
+crash.log
+pytest_out.txt
+
+# 默认导出到源码目录的产物与原子写残留（R19 低-20）
+*.xlsx
+vocabulary_*.txt
+*.tmp
+
 # Python
 __pycache__/
 *.pyc
@@ -35,4 +49,3 @@ _*/
 # 图标生成脚本的临时产物（app.ico 是交付物，保留）
 icon_preview*.png
 icon_master*.png
-vocabulary.db

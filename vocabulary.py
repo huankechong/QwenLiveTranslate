@@ -37,12 +37,35 @@ get got go goes come came make made take taken know knew think thought want
 wanted see saw look looked say said tell told ask asked
 """.split())
 
-_WORD_RE = re.compile(r"[A-Za-z]{3,}")
+# 字母词匹配（Unicode 感知，G-审计 M8）：旧版 [A-Za-z]{3,} 会把德语
+# Mädchen 截成 "dchen"、法语 élève 截成 "lève"，中日俄等非拉丁文字则
+# 零采集。现在按 Unicode 字母数字块切词，再按文字类型过滤：
+# - 拉丁/西里尔/希腊等有大小写的文字：长度 ≥3，casefold 归并
+# - 无大小写的表意文字（中日韩）：不采集（无词边界，零散汉字入生词本
+#   噪音极大；旧版实际也是零采集，这里显式不做而非靠正则巧合）
+# - 纯数字/含数字混排（1st、covid19 等）不收
+_WORD_RE = re.compile(r"[^\W\d_]+", re.UNICODE)
+# R21-M6：CJK 字符范围（中日韩）——混排句先按 CJK 切段，再从非 CJK 段
+# 提取字母词（旧版 [^\W\d_]+ 把「用Python写代码」整段匹配成一个脏词条）
+_CJK_RE = re.compile(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]+")
 
-# 缩写碎词（don't → don + t 的撇号切断产物，直接过滤）
+# 缩写碎词（don't → don + t 的撇号切断产物，直接过滤）。G-低：去重，
+# 删掉 1-2 字母死项（候选至少 3 字母，它们永远匹配不到）
 _CONTRACTION_FRAGS = frozenset(
-    "don doesn didn isn aren wasn weren won wouldn couldn shouldn hasn "
-    "haven hadn weren they you we ll ve re d s t m".split())
+    "don doesn didn isn aren wasn won wouldn couldn shouldn hasn "
+    "haven hadn".split())
+
+
+def _normalize_candidate(raw: str) -> str | None:
+    """原始词块 → 归一候选（小写）；不成候选返回 None。"""
+    if not any(ch.isupper() or ch.islower() for ch in raw):
+        return None  # 无大小写文字（中日韩等）：不采集
+    w = raw.casefold()
+    if len(w) < 3:
+        return None
+    if not w.isalpha():
+        return None  # 混排数字/组合记号（1st、co2…）不收
+    return w
 
 
 def _load_freq_table() -> frozenset:
@@ -56,11 +79,17 @@ def _load_freq_table() -> frozenset:
     cutoff = _freq_cutoff()
     if cutoff <= 0:
         return frozenset()
+    with _FREQ_LOCK:
+        return _load_freq_table_locked(cutoff)
+
+
+def _load_freq_table_locked(cutoff: int) -> frozenset:
+    global _FREQ_LIST, _FREQ_CACHE_CUTOFF, _FREQ_CACHE_SET
     if _FREQ_LIST is None:
         try:
             path = Path(__file__).parent / "freq_words.txt"
-            _FREQ_LIST = [w.strip() for w in
-                          open(path, encoding="utf-8") if w.strip()]
+            with open(path, encoding="utf-8") as _fh:   # R19 低-17：with 管理句柄
+                _FREQ_LIST = [w.strip() for w in _fh if w.strip()]
         except Exception as e:  # noqa: BLE001
             # R16-M1：词表缺失不再静默——一次性 stderr 警告（不弹窗不打断），
             # B 层退化为仅 A 层过滤时用户至少能在控制台/日志里看到原因。
@@ -78,13 +107,49 @@ def _load_freq_table() -> frozenset:
 _FREQ_LIST: list[str] | None = None
 _FREQ_CACHE_CUTOFF: int | None = None
 _FREQ_CACHE_SET: frozenset | None = None
+# R20-L8：缓存读写加锁（与 VocabStore 线程安全契约一致；当前生产路径
+# 多在 Qt 主线程，但 record_sentence 也可能被后台调用）
+_FREQ_LOCK = threading.Lock()
+
+
+_CUTOFF_CACHE = {"key": None, "val": 5000}
+
+
+def invalidate_freq_cache() -> None:
+    """失效频率档位缓存（settings.save 落盘后 / 测试隔离时调用）。"""
+    with _FREQ_LOCK:
+        _CUTOFF_CACHE["key"] = None
 
 
 def _freq_cutoff() -> int:
-    """读取用户设置的高频档位（默认 5000）。"""
+    """读取用户设置的高频档位（默认 5000）。
+
+    G-低：record_sentence 每句都调本函数——旧版每次 st.load() 都要读盘 +
+    json 解析整份 settings.json。按设置文件 (路径, mtime_ns) 缓存档位：
+    文件未动直接命中内存，用户改了档位/设置落盘后自动失效。
+    """
     try:
         import settings as st
-        return int(st.load().get("vocab_freq_cutoff", 5000))
+        p = st.SETTINGS_PATH
+        try:
+            stt = p.stat()
+            # R18-M9：键里带 mtime_ns + size——NTFS 时间戳粒度约 15ms，
+            # 同刻两次写入 mtime_ns 可能相同；size 变化则必失效
+            # （R19 低-17：注释与实现对齐，不含 st_ino）
+            key = (str(p), stt.st_mtime_ns, stt.st_size)
+        except OSError:
+            key = (str(p), None, None)
+        with _FREQ_LOCK:
+            if _CUTOFF_CACHE["key"] == key:
+                return _CUTOFF_CACHE["val"]
+        # R21-H3：st.load()（申请 settings._RW_LOCK）必须在 _FREQ_LOCK 外——
+        # 旧版锁内调 load 与 save→invalidate（持 _RW_LOCK 申请 _FREQ_LOCK）
+        # 形成 AB-BA 锁序反转死锁
+        val = int(st.load().get("vocab_freq_cutoff", 5000))
+        with _FREQ_LOCK:
+            _CUTOFF_CACHE["key"] = key
+            _CUTOFF_CACHE["val"] = val
+        return val
     except Exception:  # noqa: BLE001
         return 5000
 
@@ -124,7 +189,19 @@ class VocabStore:
 
         三层过滤：≥3 字母词 + 停用词/碎词（A）+ 通用高频词（B，档位可调）。
         """
-        words = [w.lower() for w in _WORD_RE.findall(sentence or "")]
+        # R18-M9：先 NFC 归一——NFD 分解形式（e + 组合重音符）里的组合
+        # 记号在 re 里属 \W，会被切碎（élève → e/le/ve）
+        import unicodedata
+        norm = unicodedata.normalize("NFC", sentence or "")
+        # R21-M6：先按 CJK 切段——「这个API很好用，用Python写代码」
+        # 拆出 "API" / "Python" 而不是整段汉字混排脏词
+        segments = _CJK_RE.split(norm)
+        words = []
+        for seg in segments:
+            for raw in _WORD_RE.findall(seg):
+                w = _normalize_candidate(raw)
+                if w is not None:
+                    words.append(w)
         freq = _load_freq_table()
         seen: set[str] = set()
         out: list[str] = []
@@ -141,8 +218,11 @@ class VocabStore:
                         source: str = "") -> list[str]:
         """句终采集：新词入库（返回新入库的词），旧词 hits+1。"""
         newly: list[str] = []
+        cands = self.extract_candidates(sentence)
+        if not cands:
+            return newly  # R18 低-7：无候选不拿锁不 commit
         with self._lock:
-            for w in self.extract_candidates(sentence):
+            for w in cands:
                 cur = self._conn.execute(
                     "SELECT id FROM vocabulary WHERE word=?", (w,)).fetchone()
                 if cur:
@@ -181,8 +261,12 @@ class VocabStore:
         return [dict(zip(keys, r)) for r in rows]
 
     def search(self, q: str) -> list[dict]:
-        """子串搜索（LIKE 通配符按字面处理——R16-L1：ESCAPE 转义）。"""
-        esc = (q or "").replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        """子串搜索（LIKE 通配符按字面处理——R16-L1：ESCAPE 转义）。
+
+        R21-M6：查询词 casefold——SQLite LIKE 只折叠 ASCII 大小写，
+        入库词已 casefold，'Élève' 旧版搜不到 'élève'。"""
+        q = (q or "").casefold()
+        esc = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         with self._lock:
             rows = self._conn.execute(
                 "SELECT id,word,translation,context,source,first_ts,hits"
@@ -208,11 +292,13 @@ class VocabStore:
 
         升级过滤规则后对存量数据的一次性回溯清理。"""
         freq = _load_freq_table()
-        if not freq:
+        if not freq and not _STOPWORDS:
             return 0
         with self._lock:
             cur = self._conn.execute(
                 "SELECT id, word FROM vocabulary").fetchall()
+            # R18 低-7：cutoff=0（关 B 层）时仍清 A 层停用词/碎词——旧版
+            # 因 freq 为空直接 return 0，连停用词都不清
             doomed = [r[0] for r in cur
                       if r[1] in _STOPWORDS or r[1] in _CONTRACTION_FRAGS
                       or r[1] in freq]
@@ -250,8 +336,15 @@ class VocabStore:
         out.parent.mkdir(parents=True, exist_ok=True)
         with open(out, "w", encoding="utf-8", newline="") as f:
             for w, ctx, tr in rows:
-                # TSV 转义：制表符/换行在字段内替换（Anki 导入容错）
-                esc = lambda s: (s or "").replace("\t", " ").replace("\n", " ")
+                # TSV 转义：制表符/换行在字段内替换（Anki 导入容错）。
+                # G-安全细节：补 \r（Windows 换行 \r\n 的残留会把一条记录
+                # 拆成两行，Anki 报"列数不符"整批导入失败）
+                # R19 低-17：Anki 字段按 HTML 渲染——转义 & < > 防原文里的
+                # 尖括号被当标签吞掉（制表/换行仍替换为空格）
+                esc = lambda s: ((s or "").replace("&", "&amp;")
+                                 .replace("<", "&lt;").replace(">", "&gt;")
+                                 .replace("\t", " ")
+                                 .replace("\r", " ").replace("\n", " "))
                 f.write(f"{esc(w)}\t{esc(ctx)}\t{esc(tr)}\n")
         return len(rows)
 
@@ -273,7 +366,7 @@ def shutdown():
             _STORE = None
 
 
-def store() -> VocabStore:
+def store() -> "VocabStore | _NullVocab":
     global _STORE
     with _STORE_LOCK:
         if _STORE is None:
@@ -304,6 +397,11 @@ class _NullVocab:
 
     def delete(self, word_id):  # noqa: ANN001
         pass
+
+    def purge_common(self):  # noqa: ANN201
+        # G-审计 M11：降级实现此前缺 purge_common——维护入口在只读目录
+        # 降级态调它必 AttributeError。空库无词可清，返回 0。
+        return 0
 
     def export_anki_tsv(self, out_path, limit=None):  # noqa: ANN001
         raise RuntimeError("生词库不可用（目录只读？），无法导出")

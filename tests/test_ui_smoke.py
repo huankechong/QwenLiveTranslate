@@ -129,6 +129,7 @@ class TestReconnectVisibility:
             win._drain()
         assert "自动重连" in win.overlay.lbl_status.text()
         assert win.lbl_err.text() == ""  # 成功后清残留
+        win.overlay.close(); win.close()   # R21 低-5：补关窗
 
     def test_ordinary_status_not_on_overlay(self, qapp):
         import console as C
@@ -143,14 +144,25 @@ class TestReconnectVisibility:
 
 class TestSessionBoundary:
     def test_close_drains_pending_queue(self, qapp):
-        """退出时未 drain 的译文终稿不因 shutdown 丢（第五轮 Bug1）。"""
+        """退出时未 drain 的译文终稿不因 shutdown 丢（第五轮 Bug1）。
+
+        R20-M10：补真实入库断言（旧版"不崩即过"，删掉 drain 循环也绿）。"""
         from PySide6.QtGui import QCloseEvent
         import console as C
         win = C.Console()
         win.show()
         win.timer.stop()
+        rows = []
+
+        class MemHist:
+            def add(self, **kw):
+                rows.append(kw)
+                return len(rows)
+        win._hist_store = MemHist()
         win._enqueue("translation", ("tail sentence", True))
-        win.closeEvent(QCloseEvent())  # 不崩即过（异常会冒泡）
+        win.closeEvent(QCloseEvent())
+        assert any(r["translation"] == "tail sentence" for r in rows), \
+            f"退出 drain 未入库: {rows}"
 
     def test_connecting_clears_pairing_queue(self, qapp):
         """新会话（含重连）开始时清空旧配对队列与延迟计时（第五轮 Bug2）。"""
@@ -203,8 +215,7 @@ class TestOverlayAnimations:
         win = C.Console()
         win.show()
         win._apply_caption_visibility(True)
-        op1 = win.overlay.windowOpacity()
-        win._apply_caption_visibility(True)  # 重复触发
+        win._apply_caption_visibility(True)  # 重复触发（R19 低-20：删未用 op1）
         qapp.processEvents()
         assert win.overlay.isVisible()
         assert win.btn_caption.isChecked()
@@ -475,7 +486,6 @@ class TestPhase15:
     def test_engine_key_editing_persists(self, qapp, tmp_path):
         """P1.5b：引擎 Key 输入框写入选中预设的档（ASR+MT 同存）。"""
         import settings as st
-        st.SETTINGS_PATH = tmp_path / "settings.json"
         import console as C
         win = C.Console()
         win.show()
@@ -495,13 +505,18 @@ class TestPhase15:
             == "sk-test-per-engine"
         win.close()
 
-    def test_test_connection_facade(self):
-        """P1.5a：一体化引擎的 test_connection 真探活（假 key → 401）。"""
+    def test_test_connection_facade(self, no_network):
+        """P1.5a：一体化引擎的 test_connection 探活（G-审计 M12：测试隔离）。
+
+        旧版真连外网断言假 key 被 401 拒绝——外网抖动/CI 无外网时随机红。
+        现在 no_network 拦截出站连接：有 key → 走"网络异常"失败分支；
+        无 key → 走"未配置"失败分支（不发起任何连接）。"""
         from providers import build_engine
         eng = build_engine({"engine_mode": "integrated", "api_key": "sk-fake"},
                            (lambda *a: None,) * 5)
         ok, msg = eng.test_connection()
-        assert not ok  # 假 key 必须被服务端拒绝（真连网验证，非仅存在性检查）
+        assert not ok
+        assert ("网络" in msg) or ("HTTP" in msg) or ("key" in msg)
         eng2 = build_engine({"engine_mode": "integrated", "api_key": ""},
                             (lambda *a: None,) * 5)
         ok2, msg2 = eng2.test_connection()
@@ -512,7 +527,6 @@ class TestR12Fixes:
     def test_key_no_cross_vendor_leak(self, qapp, tmp_path):
         """R12-H1：跨厂商组合时 key 不串档（硅基 key 不进智谱档）。"""
         import settings as st
-        st.SETTINGS_PATH = tmp_path / "settings.json"
         import console as C
         win = C.Console()
         win.show()
@@ -555,7 +569,7 @@ class TestR12Fixes:
                 return False
 
         t = OpenAICompatTranslator("sk-x", "m")
-        with mock.patch.object(OC.urllib.request, "urlopen",
+        with mock.patch.object(OC, "safe_urlopen",
                                return_value=FakeResp(b"<html>err</html>")):
             try:
                 t.translate("hi", "en", "zh")
@@ -575,7 +589,6 @@ class TestVocabularyP2:
     def test_extract_and_store(self, tmp_path):
         """P2：分词/停用词/去重 + 新词入库 + 重复计次（A+B 过滤下用真生词）。"""
         import settings as st
-        st.SETTINGS_PATH = tmp_path / "settings.json"
         st.update(vocab_freq_cutoff=5000)
         import vocabulary as V
         V._FREQ_LIST = None
@@ -595,7 +608,6 @@ class TestVocabularyP2:
     def test_anki_tsv_export(self, tmp_path):
         """P2：TSV 三列（word/context/translation），Tab 分隔（直插库隔离过滤）。"""
         import settings as st
-        st.SETTINGS_PATH = tmp_path / "settings.json"
         import vocabulary as V
         V._FREQ_LIST = None
         s = V.VocabStore(tmp_path / "v.db")
@@ -634,7 +646,6 @@ class TestVocabNoiseFilter:
     def test_three_layer_filter(self, tmp_path):
         """A+B：停用词/碎词/高频词三层过滤 + 档位可调 + 存量清洗。"""
         import settings as st
-        st.SETTINGS_PATH = tmp_path / "settings.json"
         st.update(vocab_freq_cutoff=5000)
         import vocabulary as V
         V._FREQ_LIST = None  # 重置词表缓存

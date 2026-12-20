@@ -83,7 +83,7 @@ class TestLifecycle:
 
 class TestAutoReconnect:
     def test_reconnect_success(self, fakes, monkeypatch):
-        CTRL.SessionController.RECONNECT_BACKOFF = (0.4, 0.6, 0.8)
+        monkeypatch.setattr(CTRL.SessionController, "RECONNECT_BACKOFF", (0.4, 0.6, 0.8))
         events = []
         c = CTRL.SessionController(on_event=lambda k, p: events.append((k, p)))
         assert c.start()
@@ -96,7 +96,7 @@ class TestAutoReconnect:
         c.stop()
 
     def test_user_stop_cancels_reconnect(self, fakes, monkeypatch):
-        CTRL.SessionController.RECONNECT_BACKOFF = (0.4, 0.6, 0.8)
+        monkeypatch.setattr(CTRL.SessionController, "RECONNECT_BACKOFF", (0.4, 0.6, 0.8))
         c = CTRL.SessionController(on_event=lambda k, p: None)
         assert c.start()
         c._on_unexpected_disconnect(1006, "unit")
@@ -106,7 +106,7 @@ class TestAutoReconnect:
         assert c._client is None  # 没有自动重连回来
 
     def test_reconnect_exhausted_to_error(self, fakes, monkeypatch):
-        CTRL.SessionController.RECONNECT_BACKOFF = (0.2, 0.3, 0.4)
+        monkeypatch.setattr(CTRL.SessionController, "RECONNECT_BACKOFF", (0.2, 0.3, 0.4))
         events = []
 
         # 类级计数：controller 重连时会 new 新 client，实例级计数会重置

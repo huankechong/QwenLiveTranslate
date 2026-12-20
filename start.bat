@@ -4,12 +4,11 @@ rem ==== Qwen LiveTranslate Caption Launcher (ASCII-only for codepage safety) ==
 set PY=python
 set DIR=%~dp0
 
+rem R21: key can also be pasted in the console UI (or per-engine keys for
+rem separated mode). Missing env var is a hint, not a blocker.
 if "%DASHSCOPE_API_KEY%"=="" (
-  echo [ERROR] DASHSCOPE_API_KEY not set yet.
-  echo Run this ONCE in PowerShell, then re-double-click this file:
-  echo     setx DASHSCOPE_API_KEY "sk-your-key-here"
-  pause
-  exit /b 1
+  echo [HINT] DASHSCOPE_API_KEY not set. You can paste the key in the console,
+  echo        or configure it once via system environment variables.
 )
 
 cd /d "%DIR%"

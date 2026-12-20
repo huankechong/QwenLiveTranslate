@@ -40,7 +40,7 @@ A real-time bilingual caption tool built on the **Qwen3.8-LiveTranslate-Flash-Re
 | Vocabulary notebook | Auto-captures new words at sentence end (smart noise filter: top-5000 frequency words skipped, 75% noise removed in real classroom test); frequency ranking = review priority; one-click Anki TSV export (word + source sentence + translation) |
 | History | SQLite per final sentence; double-click row to copy; one-click Excel (.xlsx, real datetime cells & styled) or CSV export (UTF-8-BOM) |
 | Window memory | Caption position & size restored across launches |
-| Latency badge | Optional per-sentence latency display (`Ctrl` toggle in console) |
+| Latency badge | Optional per-sentence latency display (toggle in console; overlay top-left) |
 | Dual sources | Microphone & system audio (WASAPI loopback) with 16 kHz resampling |
 | Settings persistence | settings.json next to the exe (whitelisted keys; auto-reconnect on changes) |
 | Hotkeys | See table below |
@@ -77,7 +77,7 @@ Double-click `start.bat`, or run `python main.py`.
 ### Build the exe from source
 ```powershell
 pip install pyinstaller
-pyinstaller --noconfirm --clean --onefile --windowed --name QwenLiveTranslate --add-data "config.py;." --add-data "theme.py;." --add-data "app.ico;." --icon app.ico main.py
+pyinstaller --noconfirm --clean --onefile --windowed --name QwenLiveTranslate --add-data "config.py;." --add-data "theme.py;." --add-data "app.ico;." --add-data "freq_words.txt;." --icon app.ico main.py
 ```
 
 ---
@@ -129,6 +129,9 @@ qwen-livetranslate/
 ├── overlay.py           # Caption overlay (streaming, trimming, geometry memory, click-through)
 ├── history.py           # History storage (SQLite, thread-safe, CSV/xlsx export)
 ├── history_view.py      # History window (table/copy/export/clear)
+├── vocabulary.py        # Vocabulary notebook store (Unicode words, noise filter, Anki TSV)
+├── vocab_view.py        # Vocabulary notebook window
+├── freq_words.txt       # Built-in frequency list (google-10000, 9894 words)
 ├── settings.py          # settings.json persistence
 ├── config.py            # Static config (endpoint/audio/hotkeys/version)
 ├── theme.py             # Theme engine (tokens + QSS + geometric icons)
@@ -138,10 +141,10 @@ qwen-livetranslate/
 ├── start.bat            # Double-click launcher
 ├── tests/               # pytest suite (offscreen, no devices needed)
 ├── sample_16k.wav       # E2E test samples
-├── e2e_*.txt            # E2E verification logs
 ├── requirements.txt     # Runtime deps
 ├── requirements-dev.txt # Dev/test deps (pytest, pyinstaller)
-├── LICENSE / CONTRIBUTING.md / CODE_OF_CONDUCT.md / CHANGELOG.md
+├── LICENSE / CONTRIBUTING.md / CODE_OF_CONDUCT.md / CHANGELOG.md / HANDOFF.md
+├── ci_judge.py          # CI test judge (reads pytest output)
 └── .gitignore / .gitattributes
 └── .github/             # CI workflow + issue templates
 ```
@@ -171,9 +174,9 @@ See [CONTRIBUTING](./CONTRIBUTING.md) for conventions and PR workflow.
 
 ## Privacy
 
-- API keys stay on your machine (env var or local settings.json); connections go directly to Alibaba Cloud DashScope — no third-party servers
-- Translation history is stored in local SQLite only, never uploaded
-- Audio is streamed to DashScope for recognition/translation in real time, never written to disk
+- API keys stay on your machine (env var or local settings.json); connections go directly to the selected engine provider — integrated: Alibaba Cloud DashScope; separated: SiliconFlow (ASR/MT) and Zhipu GLM (MT). No third-party servers in between
+- Translation history and the vocabulary notebook are stored in local SQLite only (`translation_history.db` / `vocabulary.db`), never uploaded
+- Audio is streamed to the selected engine for recognition/translation in real time, never written to disk
 
 ## Changelog
 

@@ -2,8 +2,18 @@
 """共享 fixture：offscreen Qt 环境 + 假 client/capture 工厂。
 
 真实 WS/音频设备在 CI 不可用——生命周期测试全部走桩。
+
+隔离（G-审计 M12）：autouse 的 `_isolate_user_data` 在每个用例前把
+settings / 历史库 / 生词库 / 数据目录全部指到该用例专属的 tmp_path，
+并在结束后恢复现场：
+- 测试不再读写仓库里的 settings.json / *.db（旧版 test_ui_smoke 会真实
+  污染本机配置与词库）；
+- 网络探活类用例（test_test_connection_facade / 各引擎 test_connection）
+  通过 `_no_network` 拦截 socket.connect，外网不可达时确定性走失败分支
+  而不是挂 8s 超时或把外网状态带进断言。
 """
 import os
+import socket
 import sys
 import threading
 
@@ -19,6 +29,62 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 def qapp():
     app = QApplication.instance() or QApplication([])
     yield app
+
+
+@pytest.fixture(autouse=True)
+def isolate_user_data(tmp_path, monkeypatch):
+    """每条用例独立的数据目录：settings.json / history / vocabulary 均隔离。"""
+    import settings as st
+    import history
+    import vocabulary as V
+
+    monkeypatch.setattr(st, "SETTINGS_PATH", tmp_path / "settings.json")
+    monkeypatch.setattr(st, "_BASE_DIR_CACHE", tmp_path, raising=False)
+    # 库单例与模块级缓存清零，避免跨用例串数据
+    for mod in (history, V):
+        monkeypatch.setattr(mod, "_STORE", None, raising=False)
+    monkeypatch.setattr(V, "_FREQ_LIST", None, raising=False)
+    monkeypatch.setattr(V, "_FREQ_CACHE_CUTOFF", None, raising=False)
+    monkeypatch.setattr(V, "_FREQ_CACHE_SET", None, raising=False)
+    if hasattr(V, "invalidate_freq_cache"):
+        monkeypatch.setattr(V, "_CUTOFF_CACHE", {"key": None, "val": 5000}, raising=False)
+    yield tmp_path
+    # 关闭可能已建好的单例连接（tmp_path 清理前）
+    for mod in (history, V):
+        try:
+            if getattr(mod, "_STORE", None) is not None:
+                mod._STORE.close()
+        except Exception:  # noqa: BLE001
+            pass
+        mod._STORE = None
+
+
+@pytest.fixture
+def no_network(monkeypatch):
+    """拦截所有 IPv4/IPv6 出站连接（测试内网自由，外网一律 ConnectionRefused）。
+
+    引擎 test_connection 等探活接口据此确定性走"网络异常"失败分支——
+    不再依赖真实外网/真实 key 状态，也不会因外网抖动让断言随机红。
+    """
+    real_connect = socket.socket.connect
+
+    def _blocked(sock, address):
+        host = address[0] if isinstance(address, tuple) else str(address)
+        if host in ("127.0.0.1", "::1", "localhost"):
+            return real_connect(sock, address)
+        raise OSError("network disabled in tests")
+
+    def _blocked_ex(sock, address):
+        host = address[0] if isinstance(address, tuple) else str(address)
+        if host in ("127.0.0.1", "::1", "localhost"):
+            return real_connect_ex(sock, address)
+        return 101  # ENETUNREACH
+
+    real_connect_ex = socket.socket.connect_ex
+    monkeypatch.setattr(socket.socket, "connect", _blocked)
+    # R20-L9：connect_ex 与 connect 同口径放行回环
+    monkeypatch.setattr(socket.socket, "connect_ex", _blocked_ex)
+    yield
 
 
 class FakeClient:

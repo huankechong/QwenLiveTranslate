@@ -61,17 +61,26 @@ class VadSegmenter:
             acc += v * v
         return (acc / n) ** 0.5
 
-    def _flush(self) -> None:
-        """吐出当前句（若有内容）。"""
+    def _flush(self) -> list[bytes]:
+        """取出当前句（若有内容）。返回待吐出的 pcm 列表而不在锁内调回调
+        （G-审计 H3：回调里可能跑 30s 的 HTTP ASR，持锁会让 feed/flush
+        双方死等）。"""
+        out: list[bytes] = []
         if self._buf:
-            pcm = b"".join(self._buf)
+            out.append(b"".join(self._buf))
             self._buf.clear()
+        self._frames_in_seg = 0
+        self._silence_run = 0   # R18 低-10：旧版未复位，下一句起始静音计数残留
+        self._speaking = False
+        return out
+
+    def _emit(self, pcm_list: list[bytes]) -> None:
+        """锁外执行 on_segment 回调（异常不杀分句器）。"""
+        for pcm in pcm_list:
             try:
                 self.on_segment(pcm)
             except Exception:  # noqa: BLE001 — 回调异常不杀分句器
                 pass
-        self._frames_in_seg = 0
-        self._speaking = False
 
     # ---------- 对外 ----------
     def feed(self, pcm: bytes) -> None:
@@ -79,7 +88,11 @@ class VadSegmenter:
 
         前 warmup_frames 帧为学习期：只校准噪声底、不触发任何回调
         （R13-M2：嘈杂环境冷启动时避免把环境音当语音，误报状态/
-        错置延迟计时起点）。"""
+        错置延迟计时起点）。
+
+        G-审计 H3：on_segment 在锁外调用（网络 IO 不能在锁内）。"""
+        pending: list[bytes] = []
+        started = False
         with self._lock:
             rms = self._rms(pcm)
             self._frames_seen += 1
@@ -97,25 +110,32 @@ class VadSegmenter:
             if rms > threshold:
                 if not self._speaking:
                     self._speaking = True
-                    try:
-                        self.on_speech_started()
-                    except Exception:  # noqa: BLE001
-                        pass
+                    started = True
                 self._silence_run = 0
                 self._buf.append(pcm)
                 self._frames_in_seg += 1
                 if self._frames_in_seg >= self.max_frames:
-                    self._flush()  # 超长强切
+                    pending = self._flush()  # 超长强切
             else:
                 if self._speaking:
                     self._buf.append(pcm)  # 静音帧也入段（自然过渡）
                     self._frames_in_seg += 1
                     self._silence_run += 1
                     if self._silence_run >= self.hangover_frames:
-                        self._flush()
+                        pending = self._flush()
                 # 未说话：丢弃
+        # ---- 锁外回调 ----
+        if started:
+            try:
+                self.on_speech_started()
+            except Exception:  # noqa: BLE001
+                pass
+        if pending:
+            self._emit(pending)
 
     def flush(self) -> None:
-        """会话结束时清空残留（未成句的尾巴也吐出）。"""
+        """会话结束时清空残留（未成句的尾巴也吐出）。锁外回调（G-H3）。"""
         with self._lock:
-            self._flush()
+            pending = self._flush()
+        if pending:
+            self._emit(pending)
