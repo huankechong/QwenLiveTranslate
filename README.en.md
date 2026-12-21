@@ -13,6 +13,8 @@
 A real-time bilingual caption tool built on the **Qwen3.8-LiveTranslate-Flash-Realtime** model (DashScope WebSocket API). It renders as a **graphical console + always-on-top translucent overlay** showing source text and translation side by side — supporting both microphone and system-audio capture, continuous paragraph-style captions, dark/light themes, and live appearance tuning.
 
 > Typical uses: real-time bilingual subtitles for foreign-language videos/meetings, classroom interpretation aid, or as an OBS/streaming caption bar. Windows only (system-audio capture relies on WASAPI loopback).
+>
+> v1.3.0: source reorganized into a standard src/ package layout; console and overlay split into focused modules (behavior identical to v1.2.1). Hardened through five independent code-audit rounds; 220 automated tests.
 
 **Dark / Light themes:**
 
