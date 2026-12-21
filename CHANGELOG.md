@@ -10,7 +10,7 @@
 
 ### Changed
 - **src/ 包布局**：39 个平铺运行模块移入 `src/qwenlivetranslate/` 包；main.py 留根（源码模式注入 src/）；spec pathex=src + 36 hiddenimports；tests/conftest 注入 src/
-- **console.py（1489 行）拆为 console/ 包 6 模块**（ui/theme_sync/engine_card/events/actions mixin 组合，129~409 行）；**overlay.py（822 行）拆为 overlay/ 包 4 模块**（streaming/geometry/animation，78~412 行）；controller.py 未拆（仅相对导入）
+- **console.py（1489 行）拆为 console/ 包 6 模块**（ui/theme_sync/engine_card/events/actions mixin 组合，129–409 行）；**overlay.py（822 行）拆为 overlay/ 包 4 模块**（streaming/geometry/animation，78–412 行）；controller.py 未拆（仅相对导入）
 - 目录归类：HANDOFF/MIGRATION → docs/、make_icon → tools/、wav 样本 → samples/；构建产物清理（build/__pycache__/.pytest_cache）
 - API Key 提示行精简（删优先级前半句，保留「key 仅存本机 settings.json」）
 
