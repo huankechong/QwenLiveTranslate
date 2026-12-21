@@ -22,11 +22,11 @@ from __future__ import annotations
 import threading
 import time
 
-import settings as st
+from . import settings as st
 
-from capture import AudioCapture
-from providers import build_engine
-from providers.engine_io import engine_push_loop
+from .capture import AudioCapture
+from .providers import build_engine
+from .providers.engine_io import engine_push_loop
 
 # 会话状态
 ST_IDLE = "idle"

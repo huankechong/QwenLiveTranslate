@@ -26,7 +26,7 @@ def _wait(cond, timeout=5.0, step=0.02):
 class TestR21H1CancellableHandshake:
     def test_stop_interrupts_slow_connect(self, fakes, monkeypatch):
         """慢握手期间 stop 必须立即返回（旧版干等 connect 15s）。"""
-        import controller as CTRL
+        from qwenlivetranslate import controller as CTRL
         from conftest import FakeClient
 
         class SlowConnect(FakeClient):
@@ -53,7 +53,7 @@ class TestR21H1CancellableHandshake:
         assert c.state == CTRL.ST_IDLE
 
     def test_client_connect_done_woken_by_close(self):
-        import realtime_client as RC
+        from qwenlivetranslate import realtime_client as RC
         c = RC.LiveTranslateClient("zh", lambda *a: None, lambda *a: None,
                                    lambda m: None, lambda m: None, api_key="sk-x")
         assert not c._connect_done.is_set()
@@ -61,7 +61,7 @@ class TestR21H1CancellableHandshake:
         assert c._connect_done.is_set(), "close 未唤醒 connect 等待者"
 
     def test_ws_close_wakes_connect_waiter(self):
-        import realtime_client as RC
+        from qwenlivetranslate import realtime_client as RC
         c = RC.LiveTranslateClient("zh", lambda *a: None, lambda *a: None,
                                    lambda m: None, lambda m: None, api_key="sk-x")
         c._on_ws_close(None, 1006, "auth fail")
@@ -69,7 +69,7 @@ class TestR21H1CancellableHandshake:
         assert c._ws_failed
 
     def test_ws_error_not_overwritten_by_timeout_text(self):
-        import realtime_client as RC
+        from qwenlivetranslate import realtime_client as RC
         errs = []
         c = RC.LiveTranslateClient("zh", lambda *a: None, lambda *a: None,
                                    lambda m: None, errs.append, api_key="sk-x")
@@ -84,13 +84,13 @@ class TestR21H1CancellableHandshake:
 # ====================================================================
 class TestR21H2DeepDefaults:
     def test_load_does_not_share_nested_dicts(self):
-        import settings as st
+        from qwenlivetranslate import settings as st
         d = st.load()
         assert d["provider_configs"] is not st.DEFAULTS["provider_configs"]
         assert d["provider_indices"] is not st.DEFAULTS["provider_indices"]
 
     def test_mutate_does_not_leak_into_fresh_load(self):
-        import settings as st
+        from qwenlivetranslate import settings as st
         from pathlib import Path
         import tempfile
         st.mutate(lambda data: data["provider_configs"].__setitem__(
@@ -105,8 +105,8 @@ class TestR21H2DeepDefaults:
 # ====================================================================
 class TestR21H3LockOrder:
     def test_concurrent_record_and_update_no_deadlock(self, tmp_path):
-        import settings as st
-        import vocabulary as V
+        from qwenlivetranslate import settings as st
+        from qwenlivetranslate import vocabulary as V
         V._FREQ_LIST = None
         s = V.VocabStore(tmp_path / "v.db")
         done = []
@@ -128,7 +128,7 @@ class TestR21H3LockOrder:
         import ast
         import inspect
         import textwrap
-        import vocabulary as V
+        from qwenlivetranslate import vocabulary as V
         src = textwrap.dedent(inspect.getsource(V._freq_cutoff))
         tree = ast.parse(src)
         # AST 级检查：任何 with _FREQ_LOCK 块内不得有 st.load 调用
@@ -153,7 +153,7 @@ class TestR21H4H5Atomic:
     def test_connect_cancel_cleanup_outside_lock(self, fakes, monkeypatch):
         """_connect 取消分支的 close/stop 不得持 _lock（源码级 + 行为级）。"""
         import inspect
-        import controller as CTRL
+        from qwenlivetranslate import controller as CTRL
         src = inspect.getsource(CTRL.SessionController._connect)
         i = src.index("cancelled = (")
         seg = src[i:i+500]
@@ -163,14 +163,14 @@ class TestR21H4H5Atomic:
         assert "with self._lock" not in close_part.split("ok = client.connect")[0]
 
     def test_restart_during_connecting_waits_and_revives(self, fakes, monkeypatch):
-        import controller as CTRL
+        from qwenlivetranslate import controller as CTRL
         from conftest import FakeClient, FakeCapture
 
         class ConnectOnce:
             n = 0
 
             def __init__(self, *a, **k):
-                from providers.base import AudioSpec
+                from qwenlivetranslate.providers.base import AudioSpec
                 self.audio_spec = AudioSpec(16000)
                 self.session_ready = threading.Event()
                 self.session_ready.set()
@@ -207,7 +207,7 @@ class TestR21H4H5Atomic:
         c.stop()
 
     def test_stop_during_restart_no_revival(self, fakes, monkeypatch):
-        import controller as CTRL
+        from qwenlivetranslate import controller as CTRL
         from conftest import FakeClient
 
         class SlowClose(FakeClient):
@@ -228,7 +228,7 @@ class TestR21H4H5Atomic:
         assert c.state == CTRL.ST_IDLE and c._client is None
 
     def test_atomic_start_rejects_stale_token(self, fakes):
-        import controller as CTRL
+        from qwenlivetranslate import controller as CTRL
         c = CTRL.SessionController(on_event=lambda k, p: None)
         stale = c._start_token
         c._start_token += 1   # 模拟用户操作推进
@@ -241,7 +241,7 @@ class TestR21H4H5Atomic:
 # ====================================================================
 class TestR21M2Reconnecting:
     def test_disconnect_enters_reconnecting_and_cancel(self, fakes, monkeypatch):
-        import controller as CTRL
+        from qwenlivetranslate import controller as CTRL
         from conftest import FakeClient
 
         class FailAfterFirst(FakeClient):
@@ -265,8 +265,8 @@ class TestR21M2Reconnecting:
         assert c.state == CTRL.ST_IDLE, "取消重连后复活"
 
     def test_console_maps_reconnecting_to_cancel_button(self, qapp):
-        import console as C
-        from controller import ST_RECONNECTING
+        from qwenlivetranslate import console as C
+        from qwenlivetranslate.controller import ST_RECONNECTING
         win = C.Console()
         win.timer.stop()
         win._on_state(ST_RECONNECTING)
@@ -280,7 +280,7 @@ class TestR21M2Reconnecting:
 # ====================================================================
 class TestR21M1FadeTriple:
     def test_drain_does_not_flip_button_during_fade(self, qapp):
-        import console as C
+        from qwenlivetranslate import console as C
         win = C.Console()
         win.show()
         win.overlay.setWindowOpacity(1.0)
@@ -297,7 +297,7 @@ class TestR21M1FadeTriple:
         qapp.processEvents()
 
     def test_hotkey_revokes_during_fade(self, qapp):
-        import console as C
+        from qwenlivetranslate import console as C
         win = C.Console()
         win.show()
         win.overlay.setWindowOpacity(1.0)
@@ -313,7 +313,7 @@ class TestR21M1FadeTriple:
         qapp.processEvents()
 
     def test_is_fading_out_resets_after_finish(self, qapp):
-        import console as C
+        from qwenlivetranslate import console as C
         win = C.Console()
         win.show()
         win.overlay.setWindowOpacity(1.0)
@@ -333,7 +333,7 @@ class TestR21M1FadeTriple:
 # ====================================================================
 class TestR21M3toM7:
     def test_asr_empty_result_drops_t0(self, qapp):
-        import console as C
+        from qwenlivetranslate import console as C
         win = C.Console()
         win.timer.stop()
         rows = []
@@ -354,9 +354,9 @@ class TestR21M3toM7:
         win.overlay.close(); win.close()
 
     def test_pipeline_mt_key_precheck(self):
-        from providers.pipeline import SeparatedPipeline
-        from providers.mt.openai_compat import OpenAICompatTranslator
-        from providers.base import AudioSpec
+        from qwenlivetranslate.providers.pipeline import SeparatedPipeline
+        from qwenlivetranslate.providers.mt.openai_compat import OpenAICompatTranslator
+        from qwenlivetranslate.providers.base import AudioSpec
 
         class FakeAsr:
             provider_id = "a"
@@ -390,8 +390,8 @@ class TestR21M3toM7:
     def test_same_vendor_empty_asr_clears_mt(self, monkeypatch):
         for env in ("SILICONFLOW_API_KEY", "ZHIPU_API_KEY"):
             monkeypatch.delenv(env, raising=False)
-        import settings as st
-        from providers import _resolve
+        from qwenlivetranslate import settings as st
+        from qwenlivetranslate.providers import _resolve
         st.update(engine_mode="separated", provider_configs={
             "siliconflow_sensevoice": [{"api_key": ""}],
             "siliconflow_chat": [{"api_key": "sk-stale"}]},
@@ -399,16 +399,16 @@ class TestR21M3toM7:
         assert _resolve(st.load(), "siliconflow_chat")["api_key"] == ""
 
     def test_profile_key_stripped(self, qapp):
-        import settings as st
-        import console as C
+        from qwenlivetranslate import settings as st
+        from qwenlivetranslate import console as C
         st.update(provider_configs={"qwen_livetranslate": [{"api_key": "   "}]})
         win = C.Console()
         assert win._profile_key("qwen_livetranslate") == ""
         win.overlay.close(); win.close()
 
     def test_integrated_key_status_env_priority(self, qapp, monkeypatch):
-        import settings as st
-        import console as C
+        from qwenlivetranslate import settings as st
+        from qwenlivetranslate import console as C
         monkeypatch.setenv("DASHSCOPE_API_KEY", "sk-env")
         st.update(engine_mode="integrated", api_key="sk-top", provider_configs={})
         win = C.Console()
@@ -417,9 +417,9 @@ class TestR21M3toM7:
         win.overlay.close(); win.close()
 
     def test_mixed_cjk_extraction(self):
-        import settings as st
+        from qwenlivetranslate import settings as st
         st.update(vocab_freq_cutoff=0)
-        import vocabulary as V
+        from qwenlivetranslate import vocabulary as V
         V._FREQ_LIST = None
         c = V.VocabStore.extract_candidates("这个API很好用，用Python写代码")
         assert "api" in c and "python" in c
@@ -427,7 +427,7 @@ class TestR21M3toM7:
         st.update(vocab_freq_cutoff=5000)
 
     def test_search_casefold_non_ascii(self, tmp_path):
-        import vocabulary as V
+        from qwenlivetranslate import vocabulary as V
         s = V.VocabStore(tmp_path / "v.db")
         s._conn.execute("INSERT INTO vocabulary(word,context,first_ts) VALUES(?,?,?)",
                         ("élève", "ctx", 1.0))
@@ -436,7 +436,7 @@ class TestR21M3toM7:
         s.close()
 
     def test_restart_if_running_idle_early_return(self, qapp):
-        import console as C
+        from qwenlivetranslate import console as C
         win = C.Console()
         win.timer.stop()
         win.ctrl.state = "idle"
@@ -453,7 +453,7 @@ class TestR21M3toM7:
 # ====================================================================
 class TestR21Low:
     def test_response_id_null_cleaned(self):
-        import realtime_client as RC
+        from qwenlivetranslate import realtime_client as RC
         c = RC.LiveTranslateClient.__new__(RC.LiveTranslateClient)
         c.on_translation = lambda *a, **k: None
         c.on_status = lambda m: None
@@ -471,17 +471,17 @@ class TestR21Low:
         assert c._resp_text == {}, c._resp_text
 
     def test_same_host_different_port_not_same_vendor(self):
-        from providers import _same_host
+        from qwenlivetranslate.providers import _same_host
         assert not _same_host("http://127.0.0.1:8000/v1", "http://127.0.0.1:11434/v1")
         assert _same_host("https://api.siliconflow.cn/v1", "https://api.siliconflow.cn/v1")
 
     def test_translate_skips_stale(self):
-        from providers.mt.openai_compat import OpenAICompatTranslator
+        from qwenlivetranslate.providers.mt.openai_compat import OpenAICompatTranslator
         t = OpenAICompatTranslator("sk-x", "m")
         assert t.translate("hi", "en", "zh", is_stale=lambda: True) == ""
 
     def test_history_csv_none_ts(self, tmp_path):
-        import history
+        from qwenlivetranslate import history
         s = history.HistoryStore(tmp_path / "h.db")
         s._conn.execute("INSERT INTO history(ts,source_lang,target_lang,original,translation)"
                         " VALUES(NULL,'en','zh','a','b')")
@@ -492,7 +492,7 @@ class TestR21Low:
         s.close()
 
     def test_update_coerces_values(self):
-        import settings as st
+        from qwenlivetranslate import settings as st
         st.update(font_scale="abc", width=99999)
         d = st.load()
         assert d["font_scale"] == 1.0

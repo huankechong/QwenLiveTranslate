@@ -16,7 +16,7 @@ import os
 
 from PIL import Image, ImageDraw
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # ---------- 设计 token ----------
 TEAL = (20, 184, 166)      # #14B8A6

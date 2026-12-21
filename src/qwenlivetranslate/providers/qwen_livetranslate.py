@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 from .base import AudioSpec, EngineCaps, LiveEngine
-from realtime_client import LiveTranslateClient
+from ..realtime_client import LiveTranslateClient
 
 
 class QwenEngine(LiveEngine):
@@ -37,7 +37,7 @@ class QwenEngine(LiveEngine):
         import urllib.error
         import urllib.request
 
-        import config
+        from .. import config
         key = self._cfg_api_key or os.environ.get(config.API_KEY_ENV, "").strip()
         if not key:
             return False, "未配置 key"

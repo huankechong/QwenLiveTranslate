@@ -20,7 +20,12 @@ import threading
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_SRC = os.path.join(_ROOT, "src")
+if _ROOT not in sys.path:
+    sys.path.insert(0, _ROOT)
+if _SRC not in sys.path:
+    sys.path.insert(0, _SRC)
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
@@ -34,9 +39,9 @@ def qapp():
 @pytest.fixture(autouse=True)
 def isolate_user_data(tmp_path, monkeypatch):
     """每条用例独立的数据目录：settings.json / history / vocabulary 均隔离。"""
-    import settings as st
-    import history
-    import vocabulary as V
+    from qwenlivetranslate import settings as st
+    from qwenlivetranslate import history
+    from qwenlivetranslate import vocabulary as V
 
     monkeypatch.setattr(st, "SETTINGS_PATH", tmp_path / "settings.json")
     monkeypatch.setattr(st, "_BASE_DIR_CACHE", tmp_path, raising=False)
@@ -96,7 +101,7 @@ class FakeClient:
     audio_spec = None  # 由 fixture 注入（避免循环 import providers）
 
     def __init__(self, *a, **k):
-        from providers.base import AudioSpec, EngineCaps
+        from qwenlivetranslate.providers.base import AudioSpec, EngineCaps
         self.audio_spec = AudioSpec(16000)
         self.caps = EngineCaps(True, True, "websocket")
         self.session_ready = threading.Event()
@@ -155,7 +160,7 @@ def fakes(monkeypatch):
     Phase 0 起 controller 经 providers.build_engine 取引擎——patch
     工厂而非 LiveTranslateClient 类（保证用例走真实工厂包装链）。
     """
-    import controller as CTRL
+    from qwenlivetranslate import controller as CTRL
 
     clients, captures = [], []
 

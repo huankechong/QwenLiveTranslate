@@ -4,6 +4,25 @@
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-22
+
+架构重构版：src/ 包化 + God-class 拆分（行为零变化），重构审计修复与文档同步。220 测试全绿。
+
+### Changed
+- **src/ 包布局**：39 个平铺运行模块移入 `src/qwenlivetranslate/` 包；main.py 留根（源码模式注入 src/）；spec pathex=src + 36 hiddenimports；tests/conftest 注入 src/
+- **console.py（1489 行）拆为 console/ 包 6 模块**（ui/theme_sync/engine_card/events/actions mixin 组合，129~409 行）；**overlay.py（822 行）拆为 overlay/ 包 4 模块**（streaming/geometry/animation，78~412 行）；controller.py 未拆（仅相对导入）
+- 目录归类：HANDOFF/MIGRATION → docs/、make_icon → tools/、wav 样本 → samples/；构建产物清理（build/__pycache__/.pytest_cache）
+- API Key 提示行精简（删优先级前半句，保留「key 仅存本机 settings.json」）
+
+### Fixed（重构审计 R22，neon-xhigh 复审，1 中 3 低）
+
+### Fixed
+- **包门面 monkeypatch 转发**：console/overlay 门面装 ModuleType 子类拦截 setattr/delattr，重导出符号的打桩自动同步源子模块（恢复单文件时代语义；旧版门面打桩静默失效，mixin 仍用子模块旧绑定）
+- console 包残留不可达 `__main__` 死入口删除（main.py 是唯一入口）
+- spec datas 去冗余：config.py/theme.py 已编入 PYZ，不再重复打包明文（app.ico/freq_words.txt 运行时实读保留）
+- 补路径解析分支回归断言（源码 parent×3 / frozen exe 旁 / _MEIPASS 词表 / 图标路径公式），防止将来改包层级写错层数测试不报警
+- 文档同步 src/ 布局（CLAUDE.md 红线/命令、README 双语目录树、CONTRIBUTING 布局约定、HANDOFF §3、MIGRATION 路径）
+
 ## [1.2.1] - 2026-12-20
 
 稳定性大修：五轮独立第三方审计（Gemini helium/neon 系列）累计修复 19 高 / 52 中 / 数十低危问题——会话生命周期状态机重做（收尾引用计数 + 握手可取消 + 原子复活 + 可取消重连）、多引擎 key 解析统一、settings 深校验与锁序加固、字幕交互与生词本体验修正。206 测试全绿。

@@ -27,16 +27,16 @@ Windows 实时双语同传字幕工具（Qwen3.8 Realtime API + PySide6）。贡
 
 ## 代码约定
 
-- 单目录扁平结构，无包结构；新增模块直接放根目录
+- src/ 包布局：运行源码在 `src/qwenlivetranslate/`，新增模块放包内并用相对导入；console/overlay 已按职责拆 mixin 模块，新方法放对应职责模块（单模块 < 500 行）
 - UI 全部走 `theme.py` 的 token + QSS 生成器，**不要在业务代码里硬编码颜色/圆角**（圆角有 R_MICRO~R_WINDOW 常量体系）
-- 涉及线程的改动必须注意：GUI 操作只允许主线程（跨线程用 Qt 信号中继，参考 `console.py` 的 `_HotkeyRelay`）
+- 涉及线程的改动必须注意：GUI 操作只允许主线程（跨线程用 Qt 信号中继，参考 `src/qwenlivetranslate/console/actions.py` 的 `_HotkeyRelay`）
 - 设置项走 `settings.py` 的 DEFAULTS 白名单，禁止落盘 API key 之外的任何凭据
 - 中文注释欢迎，但公共 API 的 docstring 请保持信息完整（做了什么、为什么）
 
 ## 测试要求
 
 - UI 改动：offscreen 冒烟（`QT_QPA_PLATFORM=offscreen`）至少验证启动不崩、控件存在、状态切换正常
-- 协议/会话改动：说明你如何验证（可用 `sample_16k.wav`/`sample_en_16k.wav` 做端到端测试，注意 **API 限流 RPM 10**，别循环重建会话）
+- 协议/会话改动：说明你如何验证（可用 `samples/sample_16k.wav`/`samples/sample_en_16k.wav` 做端到端测试，注意 **API 限流 RPM 10**，别循环重建会话）
 - 打包改动：附上 exe 时间戳断言或启动验证结果
 
 ## 报告 Issue

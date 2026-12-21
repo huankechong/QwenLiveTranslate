@@ -57,7 +57,7 @@ def _detect_base_dir() -> Path:
     if getattr(sys, "frozen", False):
         base = Path(sys.executable).parent
     else:
-        base = Path(__file__).parent
+        base = Path(__file__).resolve().parent.parent.parent
     if _writable_dir(base):
         return base
     # 只读回退：APPDATA（连 APPDATA 都不可写时退回原目录，save 的
@@ -342,7 +342,7 @@ def _notify_settings_saved() -> None:
     """落盘后通知（R21-H3：必须在释放 _RW_LOCK 后调用，防 AB-BA 死锁）。"""
     try:
         import sys as _sys
-        _v = _sys.modules.get("vocabulary")
+        _v = _sys.modules.get("qwenlivetranslate.vocabulary")
         if _v is not None and hasattr(_v, "invalidate_freq_cache"):
             _v.invalidate_freq_cache()
     except Exception:  # noqa: BLE001

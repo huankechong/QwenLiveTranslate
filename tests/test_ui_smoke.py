@@ -4,14 +4,14 @@
 
 class TestConsoleUI:
     def test_boot_no_crash(self, qapp):
-        import console as C
+        from qwenlivetranslate import console as C
         win = C.Console()
         win.show()
         win.overlay.close()
         win.close()
 
     def test_slider_pills(self, qapp):
-        import console as C
+        from qwenlivetranslate import console as C
         from PySide6.QtWidgets import QPushButton
         win = C.Console()
         for nm in ("val_font", "val_opacity", "val_hist", "val_sent"):
@@ -22,15 +22,15 @@ class TestConsoleUI:
         win.overlay.close(); win.close()
 
     def test_toggle_pills(self, qapp):
-        import console as C
+        from qwenlivetranslate import console as C
         win = C.Console()
         for nm in ("btn_caption", "btn_ct", "chk_orig", "chk_lat"):
             assert getattr(win, nm).objectName() == "togglePill", nm
         win.overlay.close(); win.close()
 
     def test_theme_toggle_roundtrip(self, qapp):
-        import console as C
-        import settings as st
+        from qwenlivetranslate import console as C
+        from qwenlivetranslate import settings as st
         before = st.load()["theme"]
         win = C.Console()
         win._toggle_theme()
@@ -39,7 +39,7 @@ class TestConsoleUI:
         win.overlay.close(); win.close()
 
     def test_click_through_flow(self, qapp):
-        import console as C
+        from qwenlivetranslate import console as C
         win = C.Console()
         b = win.overlay._click_through
         win._toggle_ct()
@@ -50,7 +50,7 @@ class TestConsoleUI:
         win.overlay.close(); win.close()
 
     def test_caption_visibility_sync(self, qapp):
-        import console as C
+        from qwenlivetranslate import console as C
         win = C.Console()
         win._apply_caption_visibility(False)
         # 淡出语义：动画进行中仍可见，但按钮态立即同步
@@ -68,7 +68,7 @@ class TestConsoleUI:
 
     def test_status_tag_survives_overwrite(self, qapp):
         """穿透中状态更新不丢「👻穿透中」标签（Bug2 回归）。"""
-        import console as C
+        from qwenlivetranslate import console as C
         win = C.Console()
         win.overlay.toggle_click_through()  # 开穿透
         assert "穿透中" in win.overlay.lbl_status.text()
@@ -83,7 +83,7 @@ class TestRealtimeClient:
     def test_late_message_dropped(self, qapp):
         import json
         import threading
-        import realtime_client as RC
+        from qwenlivetranslate import realtime_client as RC
         c = RC.LiveTranslateClient.__new__(RC.LiveTranslateClient)
         c.on_error = lambda m: None
         c.on_status = lambda m: None
@@ -99,7 +99,7 @@ class TestRealtimeClient:
 
     def test_close_guards_unconnected(self, qapp):
         import threading
-        import realtime_client as RC
+        from qwenlivetranslate import realtime_client as RC
         c = RC.LiveTranslateClient.__new__(RC.LiveTranslateClient)
         c.on_error = lambda m: None
         c.session_ready = threading.Event()
@@ -116,7 +116,7 @@ class TestRealtimeClient:
 class TestReconnectVisibility:
     def test_reconnect_status_shown_on_overlay(self, qapp):
         """重连进度必须刷到字幕窗状态行（lbl_state 隐藏，overlay 是唯一可见通道）。"""
-        import console as C
+        from qwenlivetranslate import console as C
         win = C.Console()
         win.show()
         win.timer.stop()
@@ -132,7 +132,7 @@ class TestReconnectVisibility:
         win.overlay.close(); win.close()   # R21 低-5：补关窗
 
     def test_ordinary_status_not_on_overlay(self, qapp):
-        import console as C
+        from qwenlivetranslate import console as C
         win = C.Console()
         win.show()
         win.timer.stop()
@@ -148,7 +148,7 @@ class TestSessionBoundary:
 
         R20-M10：补真实入库断言（旧版"不崩即过"，删掉 drain 循环也绿）。"""
         from PySide6.QtGui import QCloseEvent
-        import console as C
+        from qwenlivetranslate import console as C
         win = C.Console()
         win.show()
         win.timer.stop()
@@ -167,8 +167,8 @@ class TestSessionBoundary:
     def test_connecting_clears_pairing_queue(self, qapp):
         """新会话（含重连）开始时清空旧配对队列与延迟计时（第五轮 Bug2）。"""
         import time
-        import console as C
-        from controller import ST_CONNECTING
+        from qwenlivetranslate import console as C
+        from qwenlivetranslate.controller import ST_CONNECTING
         win = C.Console()
         win._pending_srcs.append({"speaker": None, "text": "ghost", "ts": time.time()})
         win._speech_t0 = 1.23
@@ -181,8 +181,8 @@ class TestSessionBoundary:
 class TestOverlayAnimations:
     def test_fade_toggle_and_reverse(self, qapp):
         """淡出进行中反向显示：动画被接管，窗口保持可见（防快速切换错乱）。"""
-        import overlay as O
-        import settings as st
+        from qwenlivetranslate import overlay as O
+        from qwenlivetranslate import settings as st
         o = O.CaptionOverlay(st.load())
         o.show()
         o.setWindowOpacity(1.0)
@@ -195,8 +195,8 @@ class TestOverlayAnimations:
 
     def test_stream_prefix_diff_append(self, qapp):
         """delta 快照按前缀 diff 只追加新增尾部；不兼容快照回退整句替换。"""
-        import overlay as O
-        import settings as st
+        from qwenlivetranslate import overlay as O
+        from qwenlivetranslate import settings as st
         o = O.CaptionOverlay(st.load())
         h = lambda s: f"<span style='color:#FFFFFF'>{s}</span>"
         o._stream(o.trn_browser, o._trn_state, h("Hello"), True, "Hello")
@@ -211,7 +211,7 @@ class TestOverlayAnimations:
 
     def test_apply_visibility_debounce(self, qapp):
         """目标态一致时跳过：已显示再点显示不重启动画（幂等防抖）。"""
-        import console as C
+        from qwenlivetranslate import console as C
         win = C.Console()
         win.show()
         win._apply_caption_visibility(True)
@@ -225,7 +225,7 @@ class TestOverlayAnimations:
 class TestOverlayLayoutNoOverlap:
     def test_small_height_no_overlap(self, qapp):
         """拖小时原文/译文不得重叠：按需削减分配，各保底一行。"""
-        import overlay as O
+        from qwenlivetranslate import overlay as O
         base = {"font_scale": 1.0, "max_lines": 8, "show_original": True,
                 "height": 120, "width": 600, "bg_opacity": 0.9, "display_sentences": 4}
         for h in (None, 200, 120, 90, 60):
@@ -244,7 +244,7 @@ class TestOverlayLayoutNoOverlap:
 
     def test_orig_font_base_15px(self, qapp):
         """原文基准字号 15px（用户反馈 13 偏小）。"""
-        import overlay as O
+        from qwenlivetranslate import overlay as O
         cfg = {"font_scale": 1.0, "max_lines": 8, "show_original": True,
                "height": None, "width": 600, "bg_opacity": 0.9, "display_sentences": 4}
         o = O.CaptionOverlay(cfg)
@@ -260,7 +260,7 @@ class TestSrcSentenceAccumulation:
     def test_source_sentences_accumulate(self, qapp):
         """原文多句必须累积保留（diff 改造回归：新句曾顶掉旧句只剩一行）。
         句终需 finalize_src_utterance 分段，下一句从新段追加。"""
-        import overlay as O
+        from qwenlivetranslate import overlay as O
         cfg = {"font_scale": 1.0, "max_lines": 12, "show_original": True,
                "height": 256, "width": 677, "bg_opacity": 0.76,
                "display_sentences": 10}
@@ -285,7 +285,7 @@ class TestTrimFitsViewport:
     def test_wrapped_sentences_trimmed_to_viewport(self, qapp):
         """长句折行超出视口时按显示行裁剪（修复"第二行遮第一行"）；
         单句超视口保底不裁（防字幕清空）。"""
-        import overlay as O
+        from qwenlivetranslate import overlay as O
         from PySide6.QtGui import QTextCursor
         cfg = {"font_scale": 1.0, "max_lines": 12, "show_original": True,
                "height": None, "width": 677, "bg_opacity": 0.76,
@@ -325,14 +325,14 @@ class TestTrimFitsViewport:
 class TestPhase1Components:
     def test_registry_presets(self):
         """P1：1 integrated + 1 asr + 3 mt（三免费翻译预设）。"""
-        import providers.registry as reg
+        from qwenlivetranslate.providers import registry as reg
         assert len(reg.iter_by_kind("mt")) == 3
         assert len(reg.iter_by_kind("asr")) == 1
         assert len(reg.iter_by_kind("integrated")) == 1
 
     def test_translate_error_semantics(self):
         """错误分类：可重试（timeout/network/429/5xx）vs 永久（401/402/4xx）。"""
-        from providers.mt.errors import TranslateError, from_http_status
+        from qwenlivetranslate.providers.mt.errors import TranslateError, from_http_status
         assert TranslateError("timeout", "x").retryable
         assert from_http_status(429).retryable
         assert from_http_status(500).retryable
@@ -344,7 +344,7 @@ class TestPhase1Components:
         """VAD：学习期后语音+静音切句；高噪冷启动不误报；超长强切。"""
         import array
         import math
-        from providers.vad import VadSegmenter
+        from qwenlivetranslate.providers.vad import VadSegmenter
         tone = array.array(
             "h", [int(8000 * math.sin(i * 0.05)) for i in range(1600)]
         ).tobytes()
@@ -377,8 +377,8 @@ class TestPhase1Components:
     def test_worker_retry_and_permanent(self):
         """worker：直通成功 / 401 立即放弃上报 / stop 幂等。"""
         import time
-        from providers.translation_worker import TranslationWorker
-        from providers.mt.errors import TranslateError
+        from qwenlivetranslate.providers.translation_worker import TranslationWorker
+        from qwenlivetranslate.providers.mt.errors import TranslateError
 
         outs, errs = [], []
 
@@ -414,8 +414,8 @@ class TestPhase1Components:
         """SeparatedPipeline：ASR 终稿直通 UI + 经 worker 出译文。"""
         import threading
         import time
-        from providers.base import AudioSpec
-        from providers.pipeline import SeparatedPipeline
+        from qwenlivetranslate.providers.base import AudioSpec
+        from qwenlivetranslate.providers.pipeline import SeparatedPipeline
 
         events = []
 
@@ -462,7 +462,7 @@ class TestPhase1Components:
 
     def test_engine_card_ui(self, qapp):
         """控制台引擎卡片：模式下拉切换可见性、registry 填充。"""
-        import console as C
+        from qwenlivetranslate import console as C
         win = C.Console()
         win.show()
         qapp.processEvents()
@@ -473,7 +473,7 @@ class TestPhase1Components:
         qapp.processEvents()
         assert win.cmb_asr.isVisible() and win.cmb_mt.isVisible()
         assert win.cmb_asr.count() >= 1 and win.cmb_mt.count() >= 3
-        import settings as st
+        from qwenlivetranslate import settings as st
         assert st.load().get("engine_mode") == "separated"
         # 还原默认（一体化）
         win.cmb_engine_mode.setCurrentIndex(0)
@@ -485,8 +485,8 @@ class TestPhase1Components:
 class TestPhase15:
     def test_engine_key_editing_persists(self, qapp, tmp_path):
         """P1.5b：引擎 Key 输入框写入选中预设的档（ASR+MT 同存）。"""
-        import settings as st
-        import console as C
+        from qwenlivetranslate import settings as st
+        from qwenlivetranslate import console as C
         win = C.Console()
         win.show()
         qapp.processEvents()
@@ -500,7 +500,7 @@ class TestPhase15:
         assert pc["siliconflow_chat"][0]["api_key"] == "sk-test-per-engine"
         assert pc["siliconflow_sensevoice"][0]["model"] == "FunAudioLLM/SenseVoiceSmall"
         # 档 key 优先于顶层
-        from providers import _resolve
+        from qwenlivetranslate.providers import _resolve
         assert _resolve({"api_key": "sk-top"}, "siliconflow_sensevoice")["api_key"] \
             == "sk-test-per-engine"
         win.close()
@@ -511,7 +511,7 @@ class TestPhase15:
         旧版真连外网断言假 key 被 401 拒绝——外网抖动/CI 无外网时随机红。
         现在 no_network 拦截出站连接：有 key → 走"网络异常"失败分支；
         无 key → 走"未配置"失败分支（不发起任何连接）。"""
-        from providers import build_engine
+        from qwenlivetranslate.providers import build_engine
         eng = build_engine({"engine_mode": "integrated", "api_key": "sk-fake"},
                            (lambda *a: None,) * 5)
         ok, msg = eng.test_connection()
@@ -526,8 +526,8 @@ class TestPhase15:
 class TestR12Fixes:
     def test_key_no_cross_vendor_leak(self, qapp, tmp_path):
         """R12-H1：跨厂商组合时 key 不串档（硅基 key 不进智谱档）。"""
-        import settings as st
-        import console as C
+        from qwenlivetranslate import settings as st
+        from qwenlivetranslate import console as C
         win = C.Console()
         win.show()
         qapp.processEvents()
@@ -557,9 +557,9 @@ class TestR12Fixes:
         """R12-H2：非 JSON 响应 → permanent（不误当 network 重试）。"""
         import io
         from unittest import mock
-        import providers.mt.openai_compat as OC
-        from providers.mt.openai_compat import OpenAICompatTranslator
-        from providers.mt.errors import TranslateError
+        from qwenlivetranslate.providers.mt import openai_compat as OC
+        from qwenlivetranslate.providers.mt.openai_compat import OpenAICompatTranslator
+        from qwenlivetranslate.providers.mt.errors import TranslateError
 
         class FakeResp(io.BytesIO):
             def __enter__(self):
@@ -579,7 +579,7 @@ class TestR12Fixes:
 
     def test_vad_odd_byte_frame(self):
         """R12-M1：奇数字节帧不抛 ValueError。"""
-        from providers.vad import VadSegmenter
+        from qwenlivetranslate.providers.vad import VadSegmenter
         v = VadSegmenter(lambda: None, lambda p: None)
         v.feed(b"\x01\x02\x03")  # 1.5 样本
         v.feed(b"\x01")          # 单字节
@@ -588,9 +588,9 @@ class TestR12Fixes:
 class TestVocabularyP2:
     def test_extract_and_store(self, tmp_path):
         """P2：分词/停用词/去重 + 新词入库 + 重复计次（A+B 过滤下用真生词）。"""
-        import settings as st
+        from qwenlivetranslate import settings as st
         st.update(vocab_freq_cutoff=5000)
-        import vocabulary as V
+        from qwenlivetranslate import vocabulary as V
         V._FREQ_LIST = None
         s = V.VocabStore(tmp_path / "v.db")
         c = V.VocabStore.extract_candidates(
@@ -607,8 +607,8 @@ class TestVocabularyP2:
 
     def test_anki_tsv_export(self, tmp_path):
         """P2：TSV 三列（word/context/translation），Tab 分隔（直插库隔离过滤）。"""
-        import settings as st
-        import vocabulary as V
+        from qwenlivetranslate import settings as st
+        from qwenlivetranslate import vocabulary as V
         V._FREQ_LIST = None
         s = V.VocabStore(tmp_path / "v.db")
         for w in ("binary", "recursion"):
@@ -625,11 +625,11 @@ class TestVocabularyP2:
 
     def test_vocab_view_ui(self, qapp, tmp_path, monkeypatch):
         """P2：生词窗浏览/搜索（经 store 单例）。"""
-        import vocabulary as V
+        from qwenlivetranslate import vocabulary as V
         s = V.VocabStore(tmp_path / "v.db")
         s.record_sentence("pointer arithmetic", "指针运算")
         monkeypatch.setattr(V, "_STORE", s)
-        from vocab_view import VocabView
+        from qwenlivetranslate.vocab_view import VocabView
         w = VocabView()
         w.show()
         qapp.processEvents()
@@ -645,9 +645,9 @@ class TestVocabularyP2:
 class TestVocabNoiseFilter:
     def test_three_layer_filter(self, tmp_path):
         """A+B：停用词/碎词/高频词三层过滤 + 档位可调 + 存量清洗。"""
-        import settings as st
+        from qwenlivetranslate import settings as st
         st.update(vocab_freq_cutoff=5000)
-        import vocabulary as V
+        from qwenlivetranslate import vocabulary as V
         V._FREQ_LIST = None  # 重置词表缓存
         c = V.VocabStore.extract_candidates(
             "The substitution architect won't bargain, don't you think?")

@@ -25,8 +25,8 @@ def _wait(cond, timeout=5.0, step=0.02):
 # ====================================================================
 class TestR19H1UttIdEndToEnd:
     def test_wire_callbacks_accept_utt_id(self):
-        from providers.sigutil import accepts_positional
-        import controller as CTRL
+        from qwenlivetranslate.providers.sigutil import accepts_positional
+        from qwenlivetranslate import controller as CTRL
         cb = CTRL.SessionController(on_event=lambda k, p: None)._wire_callbacks()
         assert accepts_positional(cb[0], 4), "on_source 签名缺 utt_id"
         assert accepts_positional(cb[1], 3), "on_translation 签名缺 utt_id"
@@ -34,10 +34,10 @@ class TestR19H1UttIdEndToEnd:
     def test_separated_pipeline_through_controller_pairs_by_id(self, qapp, monkeypatch):
         """真实链路：SeparatedPipeline → controller._wire_callbacks →
         console._drain → history 配对。MT 丢第一句后第二句不得错配。"""
-        import console as C
-        import controller as CTRL
-        from providers.base import AudioSpec
-        from providers.pipeline import SeparatedPipeline
+        from qwenlivetranslate import console as C
+        from qwenlivetranslate import controller as CTRL
+        from qwenlivetranslate.providers.base import AudioSpec
+        from qwenlivetranslate.providers.pipeline import SeparatedPipeline
 
         events = []
 
@@ -110,10 +110,10 @@ class _MemHist:
 # ====================================================================
 class TestR19H2ResolveEmpty:
     def test_empty_inline_configs_do_not_read_disk(self, monkeypatch):
-        import settings as st
+        from qwenlivetranslate import settings as st
         st.update(api_key="sk-disk-top", provider_configs={})
         monkeypatch.setenv("DASHSCOPE_API_KEY", "sk-env")
-        from providers import _resolve
+        from qwenlivetranslate.providers import _resolve
         # 内联 {} 必须生效：env 优先于磁盘旧顶层 key
         r = _resolve({"api_key": "sk-disk-top", "provider_configs": {}}, "qwen_livetranslate")
         assert r["api_key"] == "sk-env"
@@ -127,15 +127,15 @@ class TestR19H2ResolveEmpty:
         assert r3["api_key"] == r["api_key"]
 
     def test_no_env_caller_top_key_wins(self, monkeypatch):
-        import settings as st
+        from qwenlivetranslate import settings as st
         st.update(api_key="sk-disk-old", provider_configs={})
         monkeypatch.delenv("DASHSCOPE_API_KEY", raising=False)
-        from providers import _resolve
+        from qwenlivetranslate.providers import _resolve
         r = _resolve({"api_key": "sk-caller-new", "provider_configs": {}}, "qwen_livetranslate")
         assert r["api_key"] == "sk-caller-new"
 
     def test_whitespace_model_not_override(self):
-        from providers import _resolve
+        from qwenlivetranslate.providers import _resolve
         r = _resolve({"provider_configs": {"siliconflow_chat": [
             {"model": "   ", "base_url": "  "}]}}, "siliconflow_chat")
         assert r["model"] == "Qwen/Qwen2.5-7B-Instruct"
@@ -149,7 +149,7 @@ class TestR19H3Settings:
     def test_no_duplicate_definitions(self):
         import ast
         from collections import Counter
-        import settings as st
+        from qwenlivetranslate import settings as st
         src = open(st.__file__, encoding="utf-8").read()
         tree = ast.parse(src)
         top = [n.name for n in tree.body if isinstance(n, (ast.FunctionDef, ast.ClassDef))]
@@ -157,7 +157,7 @@ class TestR19H3Settings:
         assert not dup, f"重复定义: {dup}"
 
     def test_nan_in_profile_dropped_and_save_works(self):
-        import settings as st
+        from qwenlivetranslate import settings as st
         st.SETTINGS_PATH.write_text(json.dumps({
             "provider_configs": {"a": [{"t": float("nan")}]}, "theme": "dark"}),
             encoding="utf-8")
@@ -167,7 +167,7 @@ class TestR19H3Settings:
         assert st.load()["theme"] == "light", "NaN 砖化写盘未修复"
 
     def test_save_failure_reports_stderr(self, capsys, monkeypatch):
-        import settings as st
+        from qwenlivetranslate import settings as st
         # 模拟 os.replace 永久失败
         import os as _os
         def boom(*a, **k):
@@ -183,8 +183,8 @@ class TestR19H3Settings:
 # ====================================================================
 class TestR19M1RealMultiScreen:
     def test_restore_uses_screen_at_not_primary(self, qapp, monkeypatch):
-        import overlay as O
-        import settings as st
+        from qwenlivetranslate import overlay as O
+        from qwenlivetranslate import settings as st
         from PySide6.QtCore import QRect, QPoint
         from PySide6.QtGui import QGuiApplication
 
@@ -214,7 +214,7 @@ class TestR19M1RealMultiScreen:
 class TestR19M2TeardownSerialization:
     def test_start_waits_for_teardown(self, fakes, monkeypatch):
         """stop 收尾进行中立刻 start：新 capture.start 必须等收尾完成。"""
-        import controller as CTRL
+        from qwenlivetranslate import controller as CTRL
         from conftest import FakeClient
 
         order = []
@@ -258,7 +258,7 @@ class TestR19M2TeardownSerialization:
         c.stop()
 
     def test_reconnect_joins_push_thread(self, fakes, monkeypatch):
-        import controller as CTRL
+        from qwenlivetranslate import controller as CTRL
         # R20-M10：删去先直改再 monkeypatch 的污染（记录的"原值"已被改写）
         monkeypatch.setattr(CTRL.SessionController, "RECONNECT_BACKOFF", (0.2, 0.3, 0.4))
         joined = []
@@ -289,7 +289,7 @@ class TestR19M2TeardownSerialization:
 # ====================================================================
 class TestR19M4ClientHardening:
     def _client(self):
-        import realtime_client as RC
+        from qwenlivetranslate import realtime_client as RC
         c = RC.LiveTranslateClient.__new__(RC.LiveTranslateClient)
         c.on_error = lambda m: None
         c.on_status = lambda m: None
@@ -345,9 +345,9 @@ class TestR19M4ClientHardening:
 # ====================================================================
 class TestR19M5M6Console:
     def test_same_domain_uses_effective_url(self, qapp):
-        import settings as st
-        import console as C
-        import providers.registry as reg
+        from qwenlivetranslate import settings as st
+        from qwenlivetranslate import console as C
+        from qwenlivetranslate.providers import registry as reg
         win = C.Console()
         win.show()
         qapp.processEvents()
@@ -368,7 +368,7 @@ class TestR19M5M6Console:
         win.overlay.close(); win.close()
 
     def test_mt_key_readonly_when_same_vendor(self, qapp):
-        import console as C
+        from qwenlivetranslate import console as C
         win = C.Console()
         win.show()
         qapp.processEvents()
@@ -382,8 +382,8 @@ class TestR19M5M6Console:
         win.overlay.close(); win.close()
 
     def test_separated_key_light_ignores_dashscope_top(self, qapp, monkeypatch):
-        import settings as st
-        import console as C
+        from qwenlivetranslate import settings as st
+        from qwenlivetranslate import console as C
         for env in ("SILICONFLOW_API_KEY", "ZHIPU_API_KEY", "GLM_API_KEY"):
             monkeypatch.delenv(env, raising=False)
         st.update(engine_mode="separated", api_key="sk-dash-only", provider_configs={})
@@ -397,7 +397,7 @@ class TestR19M5M6Console:
         win.overlay.close(); win.close()
 
     def test_start_stop_pending_guard(self, qapp, monkeypatch):
-        import console as C
+        from qwenlivetranslate import console as C
         win = C.Console()
         win.timer.stop()
         gate = threading.Event()
@@ -422,7 +422,7 @@ class TestR19M5M6Console:
 # ====================================================================
 class TestR19M7M8Workers:
     def test_close_stops_issuing_new_http(self):
-        from providers.asr.http_batch import BatchAsrStream
+        from qwenlivetranslate.providers.asr.http_batch import BatchAsrStream
         calls = []
         gate = threading.Event()
 
@@ -443,7 +443,7 @@ class TestR19M7M8Workers:
         # R21-M8：gate 全程阻塞到 close 返回后才放——阶段1 限时（0.3s）
         # 后必须放弃余段。旧版 len(calls)<6 在 maxsize=3 下数学恒真
         # （最多 1 在途+3 队列=4），且 gate 提前 set 让 worker 跑完全部。
-        import providers.asr.http_batch as HB
+        from qwenlivetranslate.providers.asr import http_batch as HB
         orig = HB._DRAIN_TAIL_S
         HB._DRAIN_TAIL_S = 0.3
         try:
@@ -458,7 +458,7 @@ class TestR19M7M8Workers:
         assert st._closed.is_set()
 
     def test_speech_started_gated_after_close(self):
-        from providers.asr.http_batch import BatchAsrStream
+        from qwenlivetranslate.providers.asr.http_batch import BatchAsrStream
         msgs = []
 
         class Client:
@@ -476,7 +476,7 @@ class TestR19M7M8Workers:
         assert msgs == [], "关闭后仍发 🎤 状态"
 
     def test_worker_restart_clears_queue(self):
-        from providers.translation_worker import TranslationWorker
+        from qwenlivetranslate.providers.translation_worker import TranslationWorker
         gate = threading.Event()
         outs = []
 
@@ -510,14 +510,14 @@ class TestR19M7M8Workers:
 class TestR19Low:
     def test_overlay_status_plaintext(self, qapp):
         from PySide6.QtCore import Qt
-        import overlay as O
-        import settings as st
+        from qwenlivetranslate import overlay as O
+        from qwenlivetranslate import settings as st
         o = O.CaptionOverlay(st.load())
         assert o.lbl_status.textFormat() == Qt.PlainText
         o.close()
 
     def test_safe_cell_tab_prefix(self):
-        import history
+        from qwenlivetranslate import history
         assert history._safe_cell("\t=1+1").startswith("'")
         assert history._safe_cell("\r=1+1").startswith("'")
         assert history._safe_cell("  =1+1").startswith("'")
@@ -525,7 +525,7 @@ class TestR19Low:
     def test_netutil_default_port_same_origin(self):
         import urllib.request
         import urllib.error
-        from providers.netutil import _NoCrossOriginRedirect, is_secure_url
+        from qwenlivetranslate.providers.netutil import _NoCrossOriginRedirect, is_secure_url
         h = _NoCrossOriginRedirect()
         req = urllib.request.Request("https://api.example.com/v1")
         out = h.redirect_request(req, None, 302, "Found", {},
@@ -542,8 +542,8 @@ class TestR19Low:
         assert not is_secure_url("https://x.com/\r\nInjected: 1")
 
     def test_engine_mode_echo_no_settings_write(self, qapp):
-        import settings as st
-        import console as C
+        from qwenlivetranslate import settings as st
+        from qwenlivetranslate import console as C
         st.update(engine_mode="separated")
         before = st.SETTINGS_PATH.stat().st_mtime_ns
         win = C.Console()

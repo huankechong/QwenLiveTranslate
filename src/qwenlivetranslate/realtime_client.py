@@ -26,7 +26,7 @@ import uuid
 
 import websocket  # pip install websocket-client
 
-import config
+from . import config
 
 
 class LiveTranslateClient:
@@ -85,7 +85,7 @@ class LiveTranslateClient:
     def connect(self, timeout: float = 15.0) -> bool:
         # R19-M4 / R20-M8：统一走 netutil.is_secure_ws_url（补齐手写版
         # 漏拦的反斜杠把戏与 CRLF 注入；wss 恒安全，ws 仅回环）
-        from providers.netutil import is_secure_ws_url
+        from .providers.netutil import is_secure_ws_url
         if not is_secure_ws_url(self.ws_url):
             self.on_error("ws_url 必须是 wss://（拒绝明文发送 API key；本机地址除外）")
             return False

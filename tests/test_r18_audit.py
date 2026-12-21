@@ -36,7 +36,7 @@ class TestR18H1Resolve:
         不能泄给硅基/智谱。"""
         for env in ("SILICONFLOW_API_KEY", "ZHIPU_API_KEY", "GLM_API_KEY"):
             monkeypatch.delenv(env, raising=False)
-        from providers import build_engine
+        from qwenlivetranslate.providers import build_engine
         eng = build_engine(self._cfg(api_key="sk-dash-top"), (lambda *a: None,) * 5)
         t = eng._worker.translator
         assert t.model == "glm-4.7-flash", "预设静默回落到硅基 Qwen2.5"
@@ -49,14 +49,14 @@ class TestR18H1Resolve:
         for env in ("SILICONFLOW_API_KEY", "GLM_API_KEY"):
             monkeypatch.delenv(env, raising=False)
         monkeypatch.setenv("ZHIPU_API_KEY", "sk-zhipu-env")
-        from providers import build_engine
+        from qwenlivetranslate.providers import build_engine
         eng = build_engine(self._cfg(api_key="sk-dash-top"), (lambda *a: None,) * 5)
         assert eng._worker.translator.api_key == "sk-zhipu-env"
         assert eng._worker.translator.model == "glm-4.7-flash"
 
     def test_qwen_top_key_fallback_still_works(self, monkeypatch):
         monkeypatch.delenv("DASHSCOPE_API_KEY", raising=False)
-        from providers import build_engine
+        from qwenlivetranslate.providers import build_engine
         eng = build_engine({"engine_mode": "integrated", "api_key": "sk-qwen-top",
                             "provider_configs": {}, "provider_indices": {}},
                            (lambda *a: None,) * 5)
@@ -64,7 +64,7 @@ class TestR18H1Resolve:
 
     def test_inline_cfg_profiles_win(self, monkeypatch):
         monkeypatch.delenv("SILICONFLOW_API_KEY", raising=False)
-        from providers import build_engine
+        from qwenlivetranslate.providers import build_engine
         cfg = self._cfg(mt_provider="bigmodel_glm4flash")
         cfg["provider_configs"] = {"bigmodel_glm4flash": [{"api_key": "sk-prof"}]}
         eng = build_engine(cfg, (lambda *a: None,) * 5)
@@ -77,8 +77,8 @@ class TestR18H1Resolve:
 class TestR18H2ControllerRace:
     def test_old_connect_cleanup_does_not_kill_new_session(self, fakes, monkeypatch):
         """start A 连接中 → stop → 立刻 start B：A 醒来收尾不得把 B 误杀。"""
-        import controller as CTRL
-        from providers.base import AudioSpec, EngineCaps
+        from qwenlivetranslate import controller as CTRL
+        from qwenlivetranslate.providers.base import AudioSpec, EngineCaps
         from conftest import FakeCapture
 
         class SlowClient:
@@ -138,7 +138,7 @@ class TestR18H2ControllerRace:
 
     def test_stop_during_stopping_still_invalidates_restart(self, fakes, monkeypatch):
         """restart 收尾期间用户点 stop：restart 完成后不得复活会话。"""
-        import controller as CTRL
+        from qwenlivetranslate import controller as CTRL
         from conftest import FakeClient, FakeCapture
 
         class SlowClose(FakeClient):
@@ -166,8 +166,8 @@ class TestR18H2ControllerRace:
 # ====================================================================
 class TestR18M1ConsoleCancel:
     def test_connecting_button_enabled_as_cancel(self, qapp):
-        import console as C
-        from controller import ST_CONNECTING
+        from qwenlivetranslate import console as C
+        from qwenlivetranslate.controller import ST_CONNECTING
         win = C.Console()
         win.timer.stop()
         win._on_state(ST_CONNECTING)
@@ -181,7 +181,7 @@ class TestR18M1ConsoleCancel:
 # ====================================================================
 class TestR18M3BatchAsr:
     def test_on_source_exception_does_not_kill_worker(self):
-        from providers.asr.http_batch import BatchAsrStream
+        from qwenlivetranslate.providers.asr.http_batch import BatchAsrStream
         seen = []
 
         class Client:
@@ -205,7 +205,7 @@ class TestR18M3BatchAsr:
         st.close()
 
     def test_on_segment_rejected_after_closing(self):
-        from providers.asr.http_batch import BatchAsrStream
+        from qwenlivetranslate.providers.asr.http_batch import BatchAsrStream
         srcs = []
 
         class Client:
@@ -230,7 +230,7 @@ class TestR18M3BatchAsr:
 # ====================================================================
 class TestR18M4QwenPassthrough:
     def test_model_and_ws_url_passthrough(self):
-        from providers import build_engine
+        from qwenlivetranslate.providers import build_engine
         eng = build_engine({
             "engine_mode": "integrated", "api_key": "sk-x",
             "provider": "qwen_livetranslate",
@@ -247,8 +247,8 @@ class TestR18M4QwenPassthrough:
         assert c.ws_url == "wss://example.com/realtime?model=qwen-custom-model"
 
     def test_defaults_unchanged(self):
-        from providers import build_engine
-        import config
+        from qwenlivetranslate.providers import build_engine
+        from qwenlivetranslate import config
         eng = build_engine({"engine_mode": "integrated", "api_key": "sk-x",
                             "provider_configs": {}, "provider_indices": {}},
                            (lambda *a: None,) * 5)
@@ -256,7 +256,7 @@ class TestR18M4QwenPassthrough:
         assert eng._client.voice == "Tina"
 
     def test_null_fields_tolerated(self, qapp):
-        import realtime_client as RC
+        from qwenlivetranslate import realtime_client as RC
         c = RC.LiveTranslateClient.__new__(RC.LiveTranslateClient)
         c.on_error = lambda m: None
         c.on_status = lambda m: None
@@ -284,7 +284,7 @@ class TestR18M4QwenPassthrough:
 # ====================================================================
 class TestR18M5SettingsCoerce:
     def test_dirty_nested_and_nan_values_clamped(self):
-        import settings as st
+        from qwenlivetranslate import settings as st
         st.SETTINGS_PATH.write_text(json.dumps({
             "font_scale": float("nan"), "bg_opacity": 5.0,
             "provider_indices": {"a": "abc", "b": "2", "c": True},
@@ -302,7 +302,7 @@ class TestR18M5SettingsCoerce:
 
     def test_mutate_reentrant_lock(self):
         """load() 持 RLock 后 mutate() 内再调 load 不死锁（回归）。"""
-        import settings as st
+        from qwenlivetranslate import settings as st
         d, changed = st.mutate(lambda x: x.__setitem__("theme", "light") or True)
         assert changed and d["theme"] == "light"
         assert st.load()["theme"] == "light"
@@ -313,8 +313,8 @@ class TestR18M5SettingsCoerce:
 # ====================================================================
 class TestR18M6KeyEditNoClobber:
     def test_blur_without_edit_keeps_mt_profile_key(self, qapp, monkeypatch):
-        import settings as st
-        import console as C
+        from qwenlivetranslate import settings as st
+        from qwenlivetranslate import console as C
         win = C.Console()
         win.show()
         qapp.processEvents()
@@ -337,8 +337,8 @@ class TestR18M6KeyEditNoClobber:
         win.overlay.close(); win.close()
 
     def test_mt_key_box_independent_for_cross_vendor(self, qapp):
-        import settings as st
-        import console as C
+        from qwenlivetranslate import settings as st
+        from qwenlivetranslate import console as C
         win = C.Console()
         win.show()
         qapp.processEvents()
@@ -365,8 +365,8 @@ class TestR18M6KeyEditNoClobber:
 class TestR18GeometryCaptureNet:
     def test_negative_screen_origin_restored(self, qapp):
         """副屏在主屏左侧（负坐标）：恢复位置不得被拉回 0。"""
-        import overlay as O
-        import settings as st
+        from qwenlivetranslate import overlay as O
+        from qwenlivetranslate import settings as st
         from PySide6.QtCore import QRect
 
         o = O.CaptionOverlay(dict(st.load(), win_x=-1900, win_y=-200))
@@ -376,7 +376,7 @@ class TestR18GeometryCaptureNet:
         o.close()
 
     def test_native_channels_not_clamped(self):
-        import capture as CAP
+        from qwenlivetranslate import capture as CAP
         c = CAP.AudioCapture(source="loopback")
         assert c._loop_channels == 1
         # 6 声道下混为单声道
@@ -386,17 +386,17 @@ class TestR18GeometryCaptureNet:
         assert array.array("h", mono).tolist() == [150, 150]
 
     def test_nfd_text_normalized(self):
-        import settings as st
+        from qwenlivetranslate import settings as st
         st.update(vocab_freq_cutoff=5000)
         import unicodedata
-        import vocabulary as V
+        from qwenlivetranslate import vocabulary as V
         V._FREQ_LIST = None
         nfd = unicodedata.normalize("NFD", "élève Straße")
         c = V.VocabStore.extract_candidates(nfd)
         assert "élève" in c, f"NFD 输入被切碎: {c}"
 
     def test_secure_url_hardened(self):
-        from providers.netutil import is_secure_url
+        from qwenlivetranslate.providers.netutil import is_secure_url
         assert not is_secure_url("https://"), "无主机名不得放行"
         assert not is_secure_url("http://evil.com\\@127.0.0.1"), "反斜杠把戏不得判回环"
         assert not is_secure_url("http://127.0.0.1.evil.com/v1")
@@ -407,7 +407,7 @@ class TestR18GeometryCaptureNet:
     def test_cross_origin_redirect_rejected(self):
         import urllib.request
         import urllib.error
-        from providers.netutil import _NoCrossOriginRedirect
+        from qwenlivetranslate.providers.netutil import _NoCrossOriginRedirect
         h = _NoCrossOriginRedirect()
         req = urllib.request.Request("https://api.example.com/v1/chat",
                                      headers={"Authorization": "Bearer sk-secret"})
@@ -426,7 +426,7 @@ class TestR18GeometryCaptureNet:
 # ====================================================================
 class TestR18Low:
     def test_worker_callback_error_not_retried(self):
-        from providers.translation_worker import TranslationWorker
+        from qwenlivetranslate.providers.translation_worker import TranslationWorker
 
         class Tr:
             calls = 0
@@ -446,7 +446,7 @@ class TestR18Low:
         assert Tr.calls == 1, "回调异常被当作网络错重试了翻译接口"
 
     def test_submit_after_stop_rejected(self):
-        from providers.translation_worker import TranslationWorker
+        from qwenlivetranslate.providers.translation_worker import TranslationWorker
         w = TranslationWorker(object(), lambda t, f: None, lambda m: None)
         w.start()
         w.stop()
@@ -454,7 +454,7 @@ class TestR18Low:
         assert w.drain(timeout=0.1) is True
 
     def test_history_formula_leading_space_and_xml_control(self, tmp_path):
-        import history
+        from qwenlivetranslate import history
         s = history.HistoryStore(tmp_path / "h.db")
         s.add("en", "zh", None, "  =HYPERLINK(\"x\")", "ok\x00\x07value", None)
         out = tmp_path / "o.csv"
@@ -466,9 +466,9 @@ class TestR18Low:
         s.close()
 
     def test_vocab_purge_with_cutoff_zero_still_cleans_stopwords(self, tmp_path):
-        import settings as st
+        from qwenlivetranslate import settings as st
         st.update(vocab_freq_cutoff=0)
-        import vocabulary as V
+        from qwenlivetranslate import vocabulary as V
         V._FREQ_LIST = None
         s = V.VocabStore(tmp_path / "v.db")
         for w in ("the", "don", "juxtapose"):
@@ -481,8 +481,8 @@ class TestR18Low:
         s.close()
 
     def test_vocab_view_empty_search_returns_recent(self, qapp, tmp_path, monkeypatch):
-        import vocabulary as V
-        from vocab_view import VocabView
+        from qwenlivetranslate import vocabulary as V
+        from qwenlivetranslate.vocab_view import VocabView
         s = V.VocabStore(tmp_path / "v.db")
         s.record_sentence("pointer arithmetic", "指针")
         monkeypatch.setattr(V, "_STORE", s)
@@ -494,7 +494,7 @@ class TestR18Low:
 
     def test_plaintext_label(self, qapp):
         from PySide6.QtCore import Qt
-        import console as C
+        from qwenlivetranslate import console as C
         win = C.Console()
         assert win.lbl_err.textFormat() == Qt.PlainText
         assert win.lbl_state.textFormat() == Qt.PlainText

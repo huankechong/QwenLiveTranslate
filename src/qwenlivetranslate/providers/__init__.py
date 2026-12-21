@@ -42,7 +42,7 @@ def _stored_profile(cfg: dict, pid: str) -> dict:
             return dict(p) if isinstance(p, dict) else {}
         return {}
     try:
-        import settings as st
+        from .. import settings as st
         prof = st.resolve_provider_cfg(pid)
         return dict(prof) if isinstance(prof, dict) else {}
     except Exception:  # noqa: BLE001

@@ -17,11 +17,12 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import sys
 import threading
 import time
 from pathlib import Path
 
-import settings as st
+from . import settings as st
 
 # 英语高频功能词（生词本不该收 the/and/is…）
 _STOPWORDS = frozenset("""
@@ -87,7 +88,10 @@ def _load_freq_table_locked(cutoff: int) -> frozenset:
     global _FREQ_LIST, _FREQ_CACHE_CUTOFF, _FREQ_CACHE_SET
     if _FREQ_LIST is None:
         try:
-            path = Path(__file__).parent / "freq_words.txt"
+            if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+                path = Path(sys._MEIPASS) / "freq_words.txt"
+            else:
+                path = Path(__file__).resolve().parent.parent.parent / "freq_words.txt"
             with open(path, encoding="utf-8") as _fh:   # R19 低-17：with 管理句柄
                 _FREQ_LIST = [w.strip() for w in _fh if w.strip()]
         except Exception as e:  # noqa: BLE001
@@ -129,7 +133,7 @@ def _freq_cutoff() -> int:
     文件未动直接命中内存，用户改了档位/设置落盘后自动失效。
     """
     try:
-        import settings as st
+        from . import settings as st
         p = st.SETTINGS_PATH
         try:
             stt = p.stat()

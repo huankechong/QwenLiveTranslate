@@ -21,9 +21,9 @@ from PySide6.QtWidgets import (
     QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-import history
-import settings as st
-import theme
+from . import history
+from . import settings as st
+from . import theme
 
 LANG_NAMES = {"auto": "自动", "de": "德", "en": "英", "zh": "中",
               "ja": "日", "fr": "法", "es": "西", "ru": "俄"}

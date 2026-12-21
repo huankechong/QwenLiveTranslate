@@ -17,11 +17,16 @@ import traceback
 from datetime import datetime
 from pathlib import Path
 
+if not getattr(sys, "frozen", False):
+    _SRC_DIR = str(Path(__file__).resolve().parent / "src")
+    if _SRC_DIR not in sys.path:
+        sys.path.insert(0, _SRC_DIR)
+
 
 def _crash_log_path() -> Path:
     """crash.log 跟随 settings 的目录策略（含只读回退，与 M1 同策略）。"""
     try:
-        from settings import _base_dir
+        from qwenlivetranslate.settings import _base_dir
         return _base_dir() / "crash.log"
     except Exception:  # noqa: BLE001 — 崩溃路径必须最稳
         if getattr(sys, "frozen", False):
@@ -49,7 +54,7 @@ def _fatal(exc: BaseException) -> None:
 
 
 def main():
-    from console import main as run_console
+    from qwenlivetranslate.console import main as run_console
     try:
         run_console()
     except SystemExit:

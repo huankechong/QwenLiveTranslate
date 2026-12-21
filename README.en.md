@@ -114,39 +114,37 @@ After launch:
 | "Key not set" | `setx DASHSCOPE_API_KEY "sk-xxx"` (open a **new** terminal afterwards); or paste into the console's Key field |
 | Connect/session timeout | Check network & key validity; RPM 10 — avoid rapid restarts |
 | No captions | Check the console's key dot is green and the session shows "ready"; speak into the mic (mic mode) or make sure audio is actually playing (system-audio mode); if still nothing, Stop → Start to reconnect |
-| Capture failure | Run `python capture.py --list-devices` (Bluetooth headsets must be connected to appear in loopback list) |
+| Capture failure | Run `python src/qwenlivetranslate/capture.py --list-devices` (Bluetooth headsets must be connected to appear in loopback list) |
 
 ## 6. Project Layout
 
 ```
 qwen-livetranslate/
-├── main.py              # Entry: launches the console
-├── console.py           # Graphical console (source/lang/start-stop/appearance/history)
-├── controller.py        # Session controller (capture+WS+push lifecycle, auto-reconnect)
-├── realtime_client.py   # WebSocket protocol layer (qwen3.8 event routing)
-├── providers/          # Engine abstraction (LiveEngine facade, registry, generic push loop; qwen wrapper; groundwork for multi-model)
-├── capture.py           # Audio capture (mic / loopback + resampling)
-├── overlay.py           # Caption overlay (streaming, trimming, geometry memory, click-through)
-├── history.py           # History storage (SQLite, thread-safe, CSV/xlsx export)
-├── history_view.py      # History window (table/copy/export/clear)
-├── vocabulary.py        # Vocabulary notebook store (Unicode words, noise filter, Anki TSV)
-├── vocab_view.py        # Vocabulary notebook window
+├── main.py              # Entry: launches the console (injects src/ in source mode)
+├── src/qwenlivetranslate/   # Application package
+│   ├── console/         # Graphical console (ui/theme_sync/engine_card/events/actions)
+│   ├── overlay/         # Caption overlay (streaming/geometry/animation)
+│   ├── controller.py    # Session controller (teardown refcount, cancellable handshake, auto-reconnect)
+│   ├── realtime_client.py   # WebSocket protocol layer (qwen3.8 event routing)
+│   ├── providers/       # Engine abstraction (LiveEngine facade, registry, qwen + separated pipeline)
+│   ├── capture.py       # Audio capture (mic / loopback + resampling)
+│   ├── history.py / history_view.py     # History store (SQLite, CSV/xlsx) + window
+│   ├── vocabulary.py / vocab_view.py    # Vocabulary notebook (noise filter, Anki TSV) + window
+│   ├── settings.py      # settings.json persistence (deep coercion, atomic writes)
+│   ├── config.py        # Static config (endpoint/audio/hotkeys/version)
+│   └── theme.py         # Theme engine (tokens + QSS + geometric icons)
+├── tests/               # pytest suite (220 tests, offscreen, no devices needed)
+├── docs/                # HANDOFF.md / MIGRATION.md
+├── tools/make_icon.py   # App icon generator (re-runnable)
+├── samples/             # E2E test wav samples
 ├── freq_words.txt       # Built-in frequency list (google-10000, 9894 words)
-├── settings.py          # settings.json persistence
-├── config.py            # Static config (endpoint/audio/hotkeys/version)
-├── theme.py             # Theme engine (tokens + QSS + geometric icons)
-├── make_icon.py         # App icon generator (Pillow, re-runnable)
 ├── app.ico              # App icon
-├── QwenLiveTranslate.spec  # PyInstaller config
+├── QwenLiveTranslate.spec  # PyInstaller config (pathex=src + hiddenimports)
 ├── start.bat            # Double-click launcher
-├── tests/               # pytest suite (offscreen, no devices needed)
-├── sample_16k.wav       # E2E test samples
-├── requirements.txt     # Runtime deps
-├── requirements-dev.txt # Dev/test deps (pytest, pyinstaller)
-├── LICENSE / CONTRIBUTING.md / CODE_OF_CONDUCT.md / CHANGELOG.md / HANDOFF.md
 ├── ci_judge.py          # CI test judge (reads pytest output)
-└── .gitignore / .gitattributes
-└── .github/             # CI workflow + issue templates
+├── requirements.txt / requirements-dev.txt
+├── LICENSE / CONTRIBUTING.md / CODE_OF_CONDUCT.md / CHANGELOG.md
+└── .gitignore / .gitattributes / .github/
 ```
 
 ## 7. Protocol Notes (qwen3.8-livetranslate-flash-realtime)

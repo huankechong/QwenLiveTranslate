@@ -3,7 +3,7 @@
 import threading
 import time
 
-import controller as CTRL
+from qwenlivetranslate import controller as CTRL
 from conftest import FakeClient  # pytest rootdir 内联 conftest
 
 
@@ -32,7 +32,7 @@ class TestLifecycle:
 
     def test_stop_during_connect_kills_session(self, fakes, monkeypatch):
         """审计 A 回归：连接期间点停止，会话不得自己复活。"""
-        import controller
+        from qwenlivetranslate import controller
 
         class SlowClient(FakeClient):
             def connect(self, timeout=15.0):
@@ -54,7 +54,7 @@ class TestLifecycle:
 
     def test_connect_timeout_closes_client(self, fakes, monkeypatch):
         """审计 B 回归：超时路径必须关 client（不留幽灵线程）。"""
-        import controller
+        from qwenlivetranslate import controller
 
         class NeverReady(FakeClient):
             def connect(self, timeout=15.0):
@@ -117,7 +117,7 @@ class TestAutoReconnect:
                 counter["n"] += 1
                 return counter["n"] <= 1  # 全局首次成功，之后全失败
 
-        import controller
+        from qwenlivetranslate import controller
         from conftest import FakeCapture
         _patch_engine(monkeypatch, controller, FailAfterFirst)
         monkeypatch.setattr(controller, "AudioCapture", FakeCapture)
@@ -136,7 +136,7 @@ class TestEngineIoErrorPath:
         """capture 抛异常：经门面 on_error 上报（不穿透 _client）并退出循环。
         （第 8 轮审计 H1——engine_io 此前零测试覆盖的错误路径）"""
         import threading, time
-        from providers.engine_io import engine_push_loop
+        from qwenlivetranslate.providers.engine_io import engine_push_loop
 
         reported = []
         class NoClientEngine:
@@ -159,8 +159,8 @@ class TestEngineIoErrorPath:
 
     def test_build_engine_failure_lands_error_state(self, monkeypatch):
         """工厂抛异常 → ERROR 态 + error 事件（不崩 start 线程，M1）。"""
-        import controller as CTRL
-        from controller import SessionController, ST_ERROR
+        from qwenlivetranslate import controller as CTRL
+        from qwenlivetranslate.controller import SessionController, ST_ERROR
         events = []
         def boom(cfg, cb):
             raise ValueError("bad provider config")

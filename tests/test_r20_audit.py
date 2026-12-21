@@ -25,7 +25,7 @@ def _wait(cond, timeout=5.0, step=0.02):
 # ====================================================================
 class TestR20H1VocabReopen:
     def test_close_and_reopen_three_times(self, qapp):
-        import console as C
+        from qwenlivetranslate import console as C
         win = C.Console()
         win.show()
         for _ in range(3):
@@ -49,7 +49,7 @@ class TestR20H1VocabReopen:
 class TestR20H2TeardownMachine:
     def test_cancelled_start_does_not_open_capture(self, fakes, monkeypatch):
         """stop 收尾中 → start（等待）→ stop 取消：被取消的 start 不得开采集器。"""
-        import controller as CTRL
+        from qwenlivetranslate import controller as CTRL
         from conftest import FakeClient, FakeCapture
 
         class SlowClose(FakeClient):
@@ -84,7 +84,7 @@ class TestR20H2TeardownMachine:
 
     def test_disconnect_cleanup_marks_stopping(self, fakes, monkeypatch):
         """断线清理期状态必须是 STOPPING（旧版保持 RUNNING，stop 误判无收尾）。"""
-        import controller as CTRL
+        from qwenlivetranslate import controller as CTRL
         from conftest import FakeClient
 
         class SlowClose(FakeClient):
@@ -105,7 +105,7 @@ class TestR20H2TeardownMachine:
 
     def test_restart_wait_timeout_lands_error(self, fakes, monkeypatch):
         """restart-wait 超时必须显式落 ERROR（旧版静默卡死 STOPPING）。"""
-        import controller as CTRL
+        from qwenlivetranslate import controller as CTRL
         from conftest import FakeClient
 
         class HangClose(FakeClient):
@@ -132,7 +132,7 @@ class TestR20H2TeardownMachine:
 
     def test_double_restart_revives(self, fakes, monkeypatch):
         """STOPPING 中再 restart：收尾完成后正常复活（不卡死）。"""
-        import controller as CTRL
+        from qwenlivetranslate import controller as CTRL
         from conftest import FakeClient
 
         class SlowClose(FakeClient):
@@ -156,7 +156,7 @@ class TestR20H2TeardownMachine:
 
     def test_connect_private_capture_protected(self, fakes, monkeypatch):
         """连接期 stop→start：新 start 必须等旧 _connect 私有 capture 释放。"""
-        import controller as CTRL
+        from qwenlivetranslate import controller as CTRL
         from conftest import FakeClient, FakeCapture
 
         class SlowConnect(FakeClient):
@@ -196,9 +196,9 @@ class TestR20H2TeardownMachine:
 
     def test_teardown_wait_covers_separated_close(self):
         """等待上限必须 ≥ 分离式 close 真实上限（R20-H2 超时倒挂）。"""
-        import controller as CTRL
-        import providers.asr.http_batch as HB
-        from providers.translation_worker import TranslationWorker
+        from qwenlivetranslate import controller as CTRL
+        from qwenlivetranslate.providers.asr import http_batch as HB
+        from qwenlivetranslate.providers.translation_worker import TranslationWorker
         worst = HB._DRAIN_TAIL_S + 2.0 + 6.0 + 3.0   # ASR 阶段1+2 + drain + stop
         assert CTRL.TEARDOWN_WAIT_S >= worst
 
@@ -213,9 +213,9 @@ class TestR20H3SameVendorKey:
 
     def test_switch_to_same_vendor_mt_gets_asr_key(self, qapp, monkeypatch):
         self._clean_env(monkeypatch)
-        import settings as st
-        import console as C
-        from providers import build_engine
+        from qwenlivetranslate import settings as st
+        from qwenlivetranslate import console as C
+        from qwenlivetranslate.providers import build_engine
         win = C.Console()
         win.show()
         qapp.processEvents()
@@ -234,9 +234,9 @@ class TestR20H3SameVendorKey:
 
     def test_stale_mt_key_follows_new_asr_key(self, qapp, monkeypatch):
         self._clean_env(monkeypatch)
-        import settings as st
-        import console as C
-        from providers import build_engine
+        from qwenlivetranslate import settings as st
+        from qwenlivetranslate import console as C
+        from qwenlivetranslate.providers import build_engine
         win = C.Console()
         win.show()
         qapp.processEvents()
@@ -259,8 +259,8 @@ class TestR20H3SameVendorKey:
 
     def test_cross_vendor_never_falls_back(self, monkeypatch):
         self._clean_env(monkeypatch)
-        import settings as st
-        from providers import build_engine
+        from qwenlivetranslate import settings as st
+        from qwenlivetranslate.providers import build_engine
         st.update(engine_mode="separated", api_key="",
                   provider_configs={"siliconflow_sensevoice": [{"api_key": "sk-sf"}]},
                   asr_provider="siliconflow_sensevoice", mt_provider="bigmodel_glm4flash")
@@ -269,8 +269,8 @@ class TestR20H3SameVendorKey:
 
     def test_mt_own_key_survives_empty_asr(self, monkeypatch):
         self._clean_env(monkeypatch)
-        import settings as st
-        from providers import build_engine
+        from qwenlivetranslate import settings as st
+        from qwenlivetranslate.providers import build_engine
         st.update(engine_mode="separated", api_key="",
                   provider_configs={
                       "siliconflow_sensevoice": [{"api_key": ""}],
@@ -287,12 +287,12 @@ class TestR20M1M3Timing:
     def test_drain_tail_set_before_closing(self):
         """close 内置位顺序：drain_tail 必须先于 closing（源码级回归）。"""
         import inspect
-        import providers.asr.http_batch as HB
+        from qwenlivetranslate.providers.asr import http_batch as HB
         src = inspect.getsource(HB.BatchAsrStream.close)
         assert src.index("_drain_tail = True") < src.index("_closing.set()")
 
     def test_lost_sentence_does_not_shift_latency(self, qapp):
-        import console as C
+        from qwenlivetranslate import console as C
         win = C.Console()
         win.timer.stop()
         rows = []
@@ -318,7 +318,7 @@ class TestR20M1M3Timing:
 
     def test_speech_stopped_at_enqueue_not_recognize(self):
         """断句状态在入队时发（含排队耗时的口径），不在 worker 出队时。"""
-        from providers.asr.http_batch import BatchAsrStream
+        from qwenlivetranslate.providers.asr.http_batch import BatchAsrStream
         msgs = []
         gate = threading.Event()
 
@@ -348,8 +348,8 @@ class TestR20ConsoleInteraction:
         for env in ("SILICONFLOW_API_KEY", "ZHIPU_API_KEY", "GLM_API_KEY",
                     "DASHSCOPE_API_KEY"):
             monkeypatch.delenv(env, raising=False)
-        import settings as st
-        import console as C
+        from qwenlivetranslate import settings as st
+        from qwenlivetranslate import console as C
         st.update(engine_mode="separated", api_key="sk-dash-only", provider_configs={})
         win = C.Console()
         assert not win._has_any_key()
@@ -357,7 +357,7 @@ class TestR20ConsoleInteraction:
         win.overlay.close(); win.close()
 
     def test_cancel_click_during_start_window(self, qapp, monkeypatch):
-        import console as C
+        from qwenlivetranslate import console as C
         win = C.Console()
         win.timer.stop()
         starts, stops = [], []
@@ -373,7 +373,7 @@ class TestR20ConsoleInteraction:
         win.overlay.close(); win.close()
 
     def test_old_worker_does_not_clear_new_guard(self, qapp, monkeypatch):
-        import console as C
+        from qwenlivetranslate import console as C
         win = C.Console()
         win.timer.stop()
         gate1, gate2 = threading.Event(), threading.Event()
@@ -405,7 +405,7 @@ class TestR20ConsoleInteraction:
         win.overlay.close(); win.close()
 
     def test_fade_out_revoke_via_console(self, qapp):
-        import console as C
+        from qwenlivetranslate import console as C
         win = C.Console()
         win.show()
         win.overlay.setWindowOpacity(1.0)
@@ -423,8 +423,8 @@ class TestR20ConsoleInteraction:
 
     def test_drag_uses_mouse_screen(self, qapp, monkeypatch):
         """拖拽按鼠标位置查屏（源码级 + 行为级：mock screenAt 返回副屏）。"""
-        import overlay as O
-        import settings as st
+        from qwenlivetranslate import overlay as O
+        from qwenlivetranslate import settings as st
         from PySide6.QtCore import QRect, QPoint, Qt
         from PySide6.QtGui import QGuiApplication
 
@@ -462,19 +462,19 @@ class TestR20ConsoleInteraction:
 # ====================================================================
 class TestR20Validation:
     def test_non_str_profile_keys_dropped(self, qapp):
-        import settings as st
+        from qwenlivetranslate import settings as st
         st.SETTINGS_PATH.write_text(json.dumps({
             "provider_configs": {"siliconflow_sensevoice": [
                 {"api_key": 12345, "base_url": True, "model": 7}]},
             "engine_mode": "separated"}), encoding="utf-8")
         d = st.load()
         assert d["provider_configs"]["siliconflow_sensevoice"] == [{}]
-        import console as C
+        from qwenlivetranslate import console as C
         win = C.Console()             # 不得启动即崩
         win.overlay.close(); win.close()
 
     def test_ws_url_backslash_and_crlf_rejected(self):
-        from providers.netutil import is_secure_ws_url
+        from qwenlivetranslate.providers.netutil import is_secure_ws_url
         assert not is_secure_ws_url("ws://evil.com\\@127.0.0.1/rt")
         assert not is_secure_ws_url("wss://x.com/\r\nInjected: 1")
         assert is_secure_ws_url("wss://dashscope.aliyuncs.com/x")
@@ -483,7 +483,7 @@ class TestR20Validation:
     def test_mt_test_connection_json_guard(self):
         import io
         from unittest import mock
-        import providers.mt.openai_compat as OC
+        from qwenlivetranslate.providers.mt import openai_compat as OC
 
         class FakeResp(io.BytesIO):
             def __enter__(self):
@@ -502,15 +502,15 @@ class TestR20Validation:
             assert ok and "0 个模型" in msg
 
     def test_other_model_param_not_hijacked(self):
-        import realtime_client as RC
+        from qwenlivetranslate import realtime_client as RC
         c = RC.LiveTranslateClient.__new__(RC.LiveTranslateClient)
         c.model = "my-model"
         url = c._compose_ws_url("wss://x.com/rt?other_model=abc")
         assert "other_model=abc" in url and "model=my-model" in url
 
     def test_bad_prompt_is_permanent(self):
-        from providers.mt.openai_compat import OpenAICompatTranslator
-        from providers.mt.errors import TranslateError
+        from qwenlivetranslate.providers.mt.openai_compat import OpenAICompatTranslator
+        from qwenlivetranslate.providers.mt.errors import TranslateError
         t = OpenAICompatTranslator("sk-x", "m", prompt="translate {foo}")
         with pytest.raises(TranslateError) as ei:
             t.translate("hi", "en", "zh")
@@ -522,7 +522,7 @@ class TestR20Validation:
 # ====================================================================
 class TestR20Low:
     def test_err_color_reset_after_success(self, qapp):
-        import console as C
+        from qwenlivetranslate import console as C
         win = C.Console()
         win._set_err("✅ 连接正常", ok=True)
         assert win.tk["ok"] in win.lbl_err.styleSheet()
@@ -531,8 +531,8 @@ class TestR20Low:
         win.overlay.close(); win.close()
 
     def test_whitespace_first_frame_skipped(self, qapp):
-        import overlay as O
-        import settings as st
+        from qwenlivetranslate import overlay as O
+        from qwenlivetranslate import settings as st
         o = O.CaptionOverlay(st.load())
         o.set_translation("   ")
         assert o.trn_browser.toPlainText().strip() == ""
@@ -541,8 +541,8 @@ class TestR20Low:
         o.close()
 
     def test_unicode_sentence_spacing(self, qapp):
-        import overlay as O
-        import settings as st
+        from qwenlivetranslate import overlay as O
+        from qwenlivetranslate import settings as st
         o = O.CaptionOverlay(st.load())
         o.set_translation("über")
         o.finalize_utterance()
@@ -552,7 +552,7 @@ class TestR20Low:
         o.close()
 
     def test_history_window_single_refresh(self, qapp, monkeypatch):
-        import history_view
+        from qwenlivetranslate import history_view
         calls = []
         orig = history_view.HistoryWindow.refresh
 

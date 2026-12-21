@@ -14,8 +14,8 @@ from PySide6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-import theme
-import vocabulary as vocab
+from . import theme
+from . import vocabulary as vocab
 
 # 行 id 存进第 0 列 item 的 UserRole（G-审计 M7：旧版删除时拿 word 文本
 # 反查 search(word) 再比对——既慢又脆弱；搜索态删除后重载还会丢查询词）
@@ -29,7 +29,7 @@ def _vocab_dir() -> Path:
 def _theme_name() -> str:
     """当前主题名（跟随 settings；读失败回退 dark）。"""
     try:
-        import settings as st
+        from . import settings as st
         return "light" if st.load().get("theme") == "light" else "dark"
     except Exception:  # noqa: BLE001
         return "dark"

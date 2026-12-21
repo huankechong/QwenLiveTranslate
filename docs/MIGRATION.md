@@ -6,7 +6,7 @@
 ## 前置确认（已完成，2026-09-24）
 - [x] 工作区干净，master=远端=`53d528d`
 - [x] 仓库内零本机绝对路径/零个人路径（`junbo`/`D:\Documents` 零命中）
-- [x] HANDOFF.md 已入库（新机器 clone 后第一份要读的文件）
+- [x] docs/HANDOFF.md 已入库（新机器 clone 后第一份要读的文件）
 
 ## 第 1 步：clone 仓库
 
@@ -38,7 +38,7 @@ pytest tests/ -q
 
 ## 第 5 步：读文档（顺序固定）
 
-1. `HANDOFF.md` 全文（架构/流程/坑/红线/迁移清单）
+1. `docs/HANDOFF.md` 全文（架构/流程/坑/红线/迁移清单）
 2. 记忆日志：从旧机器拷 `.workbuddy/memory/2026-09-19.md ~ 2026-09-23.md` 到新机器的 `.workbuddy/memory/`（跨机才需要；同机同 WorkBuddy 则已就位）
 
 ## 第 6 步：真机冒烟
@@ -50,11 +50,11 @@ dist\QwenLiveTranslate.exe   # 标题栏应显示 v1.0.5
 
 ## 第 7 步：开工
 
-按 HANDOFF.md §8 的 P1 路线（Phase 1 硅基流动多引擎）。
+按 docs/HANDOFF.md §8 的 P1 路线（Phase 1 硅基流动多引擎）。
 
 ---
 
-## 铁律提醒（HANDOFF.md §10 红线区，违者返工）
+## 铁律提醒（docs/HANDOFF.md §10 红线区，违者返工）
 
 1. **commit/push/tag/Release 前必须获用户明示批准**
 2. 引擎回调签名冻结（on_source/on_translation/on_status/on_error/on_disconnect）

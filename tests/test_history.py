@@ -3,7 +3,7 @@
 import csv
 import time
 
-import history
+from qwenlivetranslate import history
 
 
 class TestHistoryStore:
@@ -84,7 +84,7 @@ class TestXlsxExport:
 class TestSettingsAtomicSave:
     def test_save_is_atomic_no_tmp_left(self, tmp_path, monkeypatch):
         """save() 原子写：不产生残留 .tmp，内容正确（第 7 轮 H1）。"""
-        import settings as st
+        from qwenlivetranslate import settings as st
         monkeypatch.setattr(st, "SETTINGS_PATH", tmp_path / "s.json")
         st.save({"theme": "dark", "lang": "zh"})
         assert (tmp_path / "s.json").exists()
@@ -96,7 +96,7 @@ class TestSettingsAtomicSave:
     def test_client_dict_cleanup_on_failure(self, qapp):
         """ASR failed / response 中断必须清理聚合字典（第 7 轮 H2/H3）。"""
         import json as J
-        import realtime_client as RC
+        from qwenlivetranslate import realtime_client as RC
         c = RC.LiveTranslateClient.__new__(RC.LiveTranslateClient)
         c.on_source = lambda *a, **k: None
         c.on_translation = lambda *a, **k: None

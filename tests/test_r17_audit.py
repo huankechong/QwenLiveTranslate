@@ -26,8 +26,8 @@ def _wait(cond, timeout=5.0, step=0.02):
 class TestH1PrefixDiff:
     def test_incremental_append_not_full_rewrite(self, qapp):
         """续帧必须走增量分支（只插新增尾部），而不是整句重写 fallback。"""
-        import overlay as O
-        import settings as st
+        from qwenlivetranslate import overlay as O
+        from qwenlivetranslate import settings as st
         o = O.CaptionOverlay(st.load())
         h = lambda s: f"<span style='color:#FFFFFF'>{s}</span>"
         r1 = o._stream(o.trn_browser, o._trn_state, h("Hello"), True, "Hello")
@@ -45,8 +45,8 @@ class TestH1PrefixDiff:
 
     def test_special_chars_and_leading_space(self, qapp):
         """增量走 insertText：HTML 实体（& < >）与续帧前导空格原样保留。"""
-        import overlay as O
-        import settings as st
+        from qwenlivetranslate import overlay as O
+        from qwenlivetranslate import settings as st
         o = O.CaptionOverlay(st.load())
         h = lambda s: f"<span style='color:#FFFFFF'>{O._esc(s)}</span>"
         o._stream(o.trn_browser, o._trn_state, h("a < b"), True, "a < b")
@@ -66,8 +66,8 @@ class TestH1PrefixDiff:
 class TestH2FadeAnimation:
     def test_repeated_fade_no_dangling(self, qapp):
         """淡出结束再显示再淡出——旧版 DeleteWhenStopped 二次 stop 抛 RuntimeError。"""
-        import overlay as O
-        import settings as st
+        from qwenlivetranslate import overlay as O
+        from qwenlivetranslate import settings as st
         o = O.CaptionOverlay(st.load())
         o.show()
         o.setWindowOpacity(1.0)
@@ -89,7 +89,7 @@ class TestH2FadeAnimation:
 # ====================================================================
 class TestH3Threading:
     def test_vad_callback_outside_lock(self):
-        from providers.vad import VadSegmenter
+        from qwenlivetranslate.providers.vad import VadSegmenter
         seen = {"reentrant": None}
 
         def on_seg(_pcm):
@@ -115,8 +115,8 @@ class TestH3Threading:
 
     def test_pipeline_close_flushes_tail_to_worker(self):
         """close()：先停 ASR（flush 尾句入队）→ drain → 停 worker，末句译文不丢。"""
-        from providers.base import AudioSpec
-        from providers.pipeline import SeparatedPipeline
+        from qwenlivetranslate.providers.base import AudioSpec
+        from qwenlivetranslate.providers.pipeline import SeparatedPipeline
 
         events = []
 
@@ -165,7 +165,7 @@ class TestH3Threading:
 
     def test_console_start_stop_non_blocking(self, qapp, monkeypatch):
         """_on_start_stop 必须立即返回（耗时操作在后台线程）。"""
-        import console as C
+        from qwenlivetranslate import console as C
         win = C.Console()
         win.timer.stop()
         gate = threading.Event()
@@ -194,7 +194,7 @@ class TestH3Threading:
 # ====================================================================
 class TestH4EngineKeyEdit:
     def _win(self, qapp):
-        import console as C
+        from qwenlivetranslate import console as C
         win = C.Console()
         win.show()
         qapp.processEvents()
@@ -204,7 +204,7 @@ class TestH4EngineKeyEdit:
 
     def test_concurrent_field_not_clobbered(self, qapp):
         """编辑引擎 key 不得回滚其它字段（旧版整包快照写回）。"""
-        import settings as st
+        from qwenlivetranslate import settings as st
         win = self._win(qapp)
         win.cmb_asr.setCurrentIndex(0)
         qapp.processEvents()
@@ -220,7 +220,7 @@ class TestH4EngineKeyEdit:
 
     def test_respects_provider_index_and_no_restart_when_unchanged(self, qapp, monkeypatch):
         """写 provider_indices 指向的档；值不变不触发重启。"""
-        import settings as st
+        from qwenlivetranslate import settings as st
         win = self._win(qapp)
         pid = win.cmb_asr.currentData()
         mt_pid = win.cmb_mt.currentData()
@@ -251,7 +251,7 @@ class TestH4EngineKeyEdit:
 class TestH5StartToken:
     def test_stale_connect_failure_does_not_override_idle(self, fakes, monkeypatch):
         """连接中的旧尝试在用户停止后才失败：不得把 IDLE 覆盖成 ERROR。"""
-        import controller as CTRL
+        from qwenlivetranslate import controller as CTRL
         from conftest import FakeClient
 
         class SlowFail(FakeClient):
@@ -277,7 +277,7 @@ class TestH5StartToken:
 # ====================================================================
 class TestH6UttIdPairing:
     def test_pipeline_assigns_ids_and_console_pairs_by_id(self, qapp):
-        import console as C
+        from qwenlivetranslate import console as C
         win = C.Console()
         win.timer.stop()
         win._hist_store = _MemHist()
@@ -295,7 +295,7 @@ class TestH6UttIdPairing:
         win.overlay.close(); win.close()
 
     def test_qwen_path_without_id_still_fifo(self, qapp):
-        import console as C
+        from qwenlivetranslate import console as C
         win = C.Console()
         win.timer.stop()
         win._hist_store = _MemHist()
@@ -322,7 +322,7 @@ class _MemHist:
 # ====================================================================
 class TestM1RespTextLeak:
     def test_done_with_text_still_pops(self, qapp):
-        import realtime_client as RC
+        from qwenlivetranslate import realtime_client as RC
         c = RC.LiveTranslateClient.__new__(RC.LiveTranslateClient)
         out = []
         c.on_translation = lambda t, final=False: out.append((t, final))
@@ -346,14 +346,14 @@ class TestM1RespTextLeak:
 # ====================================================================
 class TestM2BatchAsrWorker:
     def _stream(self, client, srcs, errs, **kw):
-        from providers.asr.http_batch import BatchAsrStream
+        from qwenlivetranslate.providers.asr.http_batch import BatchAsrStream
         st = BatchAsrStream(client, lambda sp, t, f: srcs.append(t),
                             lambda m: None, errs.append,
                             retry_backoffs=(0.01, 0.02), **kw)
         return st
 
     def test_worker_thread_processes_and_retries_429(self):
-        from providers.mt.errors import TranslateError
+        from qwenlivetranslate.providers.mt.errors import TranslateError
 
         class Client:
             api_key = "sk-x"
@@ -400,7 +400,7 @@ class TestM2BatchAsrWorker:
         assert st._q.empty()
 
     def test_close_flushes_vad_tail(self):
-        from providers.vad import VadSegmenter  # noqa: F401 — 确认依赖存在
+        from qwenlivetranslate.providers.vad import VadSegmenter  # noqa: F401 — 确认依赖存在
         import array
         import math
 
@@ -430,7 +430,7 @@ class TestM2BatchAsrWorker:
 # ====================================================================
 class TestM3WorkerStop:
     def test_no_callback_after_stop_and_drain(self):
-        from providers.translation_worker import TranslationWorker
+        from qwenlivetranslate.providers.translation_worker import TranslationWorker
 
         gate = threading.Event()
         entered = threading.Event()
@@ -452,7 +452,7 @@ class TestM3WorkerStop:
         assert outs == [], "stop 之后在途译文仍回调了"
 
     def test_drain_waits_for_all(self):
-        from providers.translation_worker import TranslationWorker
+        from qwenlivetranslate.providers.translation_worker import TranslationWorker
         outs = []
 
         class Tr:
@@ -470,8 +470,8 @@ class TestM3WorkerStop:
         w.stop()
 
     def test_backoff_interruptible(self):
-        from providers.translation_worker import TranslationWorker
-        from providers.mt.errors import TranslateError
+        from qwenlivetranslate.providers.translation_worker import TranslationWorker
+        from qwenlivetranslate.providers.mt.errors import TranslateError
 
         class ErrTr:
             def translate(self, text, s, t, is_stale=None):
@@ -493,9 +493,9 @@ class TestM4ContentNull:
     def test_null_content_is_permanent_not_typeerror(self):
         import io
         from unittest import mock
-        import providers.mt.openai_compat as OC
-        from providers.mt.openai_compat import OpenAICompatTranslator
-        from providers.mt.errors import TranslateError
+        from qwenlivetranslate.providers.mt import openai_compat as OC
+        from qwenlivetranslate.providers.mt.openai_compat import OpenAICompatTranslator
+        from qwenlivetranslate.providers.mt.errors import TranslateError
 
         class FakeResp(io.BytesIO):
             def __enter__(self):
@@ -513,8 +513,8 @@ class TestM4ContentNull:
         assert ei.value.kind == "permanent" and not ei.value.retryable
 
     def test_plain_http_remote_rejected(self):
-        from providers.mt.openai_compat import OpenAICompatTranslator
-        from providers.mt.errors import TranslateError
+        from qwenlivetranslate.providers.mt.openai_compat import OpenAICompatTranslator
+        from qwenlivetranslate.providers.mt.errors import TranslateError
         t = OpenAICompatTranslator("sk-secret", "m", base_url="http://api.example.com/v1")
         with pytest.raises(TranslateError) as ei:
             t.translate("hi", "en", "zh")
@@ -523,7 +523,7 @@ class TestM4ContentNull:
         ok, msg = t.test_connection()
         assert not ok and "https" in msg
         # 本机回环放行（本地 Ollama 等）
-        from providers.netutil import is_secure_url
+        from qwenlivetranslate.providers.netutil import is_secure_url
         assert is_secure_url("http://127.0.0.1:11434/v1")
         assert is_secure_url("http://localhost:8000/v1")
         assert not is_secure_url("http://192.168.1.5:8000/v1")
@@ -534,7 +534,7 @@ class TestM4ContentNull:
 # ====================================================================
 class TestM5CloseDuringHandshake:
     def test_close_unconnected_ws_still_closes(self, qapp):
-        import realtime_client as RC
+        from qwenlivetranslate import realtime_client as RC
         c = RC.LiveTranslateClient.__new__(RC.LiveTranslateClient)
         closed = {"n": 0}
 
@@ -556,7 +556,7 @@ class TestM5CloseDuringHandshake:
         assert c._closed.is_set()
 
     def test_late_error_after_close_suppressed(self):
-        import realtime_client as RC
+        from qwenlivetranslate import realtime_client as RC
         c = RC.LiveTranslateClient.__new__(RC.LiveTranslateClient)
         errs = []
         c.on_error = errs.append
@@ -574,13 +574,13 @@ class TestM5CloseDuringHandshake:
 # ====================================================================
 class TestM7VocabView:
     def test_delete_in_search_keeps_query_and_id(self, qapp, tmp_path, monkeypatch):
-        import vocabulary as V
-        from vocab_view import VocabView
+        from qwenlivetranslate import vocabulary as V
+        from qwenlivetranslate.vocab_view import VocabView
         s = V.VocabStore(tmp_path / "v.db")
         s.record_sentence("pointer arithmetic advanced", "指针")
         s.record_sentence("recursion depth", "递归")
         monkeypatch.setattr(V, "_STORE", s)
-        monkeypatch.setattr("vocab_view.QMessageBox.question",
+        monkeypatch.setattr("qwenlivetranslate.vocab_view.QMessageBox.question",
                             lambda *a, **k: __import__("PySide6.QtWidgets", fromlist=["QMessageBox"]).QMessageBox.Yes)
         w = VocabView()
         w.edit_search.setText("pointer")
@@ -606,9 +606,9 @@ class TestM7VocabView:
 # ====================================================================
 class TestM8UnicodeWords:
     def test_madchen_and_cyrillic(self):
-        import settings as st
+        from qwenlivetranslate import settings as st
         st.update(vocab_freq_cutoff=5000)
-        import vocabulary as V
+        from qwenlivetranslate import vocabulary as V
         V._FREQ_LIST = None
         c = V.VocabStore.extract_candidates("Mädchen élève приветствие 你好世界")
         assert "mädchen" in c and "élève" in c
@@ -622,17 +622,17 @@ class TestM8UnicodeWords:
 # ====================================================================
 class TestM9ResolveIntegrated:
     def test_provider_config_profile_used(self):
-        import settings as st
+        from qwenlivetranslate import settings as st
         st.update(provider_configs={"qwen_livetranslate": [{"api_key": "sk-prof"}]},
                   provider_indices={"qwen_livetranslate": 0})
-        from providers import build_engine
+        from qwenlivetranslate.providers import build_engine
         eng = build_engine({"engine_mode": "integrated", "api_key": "sk-top"},
                            (lambda *a: None,) * 5)
         assert eng._cfg_api_key == "sk-prof", "一体化分支绕过了 _resolve"
 
     def test_env_fallback(self, monkeypatch):
         monkeypatch.setenv("DASHSCOPE_API_KEY", "sk-env")
-        from providers import build_engine
+        from qwenlivetranslate.providers import build_engine
         eng = build_engine({"engine_mode": "integrated", "api_key": ""},
                            (lambda *a: None,) * 5)
         assert eng._cfg_api_key == "sk-env"
@@ -643,8 +643,8 @@ class TestM9ResolveIntegrated:
 # ====================================================================
 class TestM10Geometry:
     def test_persist_geometry_keep_height(self, qapp):
-        import settings as st
-        import overlay as O
+        from qwenlivetranslate import settings as st
+        from qwenlivetranslate import overlay as O
         st.update(height=None, width=820)
         o = O.CaptionOverlay(st.load())
         o.resize(450, 240)
@@ -657,8 +657,8 @@ class TestM10Geometry:
         o.close()
 
     def test_stream_scroll_timer_uses_context(self, qapp):
-        import overlay as O
-        import settings as st
+        from qwenlivetranslate import overlay as O
+        from qwenlivetranslate import settings as st
         from PySide6.QtCore import Qt
         o = O.CaptionOverlay(st.load())
         # R21-M8：必须真销毁——旧版只 close()（隐藏不销毁），删掉 context
@@ -680,8 +680,8 @@ class TestM10Geometry:
 # ====================================================================
 class TestM11NullStores:
     def test_null_store_and_vocab(self):
-        import history
-        import vocabulary as V
+        from qwenlivetranslate import history
+        from qwenlivetranslate import vocabulary as V
         ns = history._NullStore()
         with pytest.raises(RuntimeError):
             ns.export_xlsx("x.xlsx")
@@ -698,7 +698,7 @@ class TestM11NullStores:
 # ====================================================================
 class TestM12toM14:
     def test_settings_isolated_from_repo(self):
-        import settings as st
+        from qwenlivetranslate import settings as st
         p = str(st.SETTINGS_PATH)
         assert "settings.json" in p and ("pytest" in p.lower() or "tmp" in p.lower())
         assert st._base_dir() != __import__("pathlib").Path(
@@ -712,7 +712,7 @@ class TestM12toM14:
             assert pat in gi
 
     def test_batch_asr_connect_without_key_fails(self):
-        from providers.asr.http_batch import BatchAsrStream, HttpBatchAsr
+        from qwenlivetranslate.providers.asr.http_batch import BatchAsrStream, HttpBatchAsr
         errs = []
         st = BatchAsrStream(HttpBatchAsr("", "m"), lambda *a: None,
                             lambda m: None, errs.append)
@@ -726,10 +726,10 @@ class TestM12toM14:
         assert "https" in errs2[0]
 
     def test_multipart_field_sanitized(self):
-        from providers.asr.http_batch import HttpBatchAsr
+        from qwenlivetranslate.providers.asr.http_batch import HttpBatchAsr
         import io
         from unittest import mock
-        import providers.asr.http_batch as HB
+        from qwenlivetranslate.providers.asr import http_batch as HB
 
         class Resp(io.BytesIO):
             def __enter__(self):
@@ -760,7 +760,7 @@ class TestM12toM14:
 class TestM15Capture:
     def test_downmix_and_resample(self):
         import array
-        import capture as CAP
+        from qwenlivetranslate import capture as CAP
         stereo = array.array("h", [1000, 3000, -1000, 1000]).tobytes()
         mono = CAP.AudioCapture._downmix_to_mono(stereo, 2)
         assert array.array("h", mono).tolist() == [2000, 0]
@@ -778,7 +778,7 @@ class TestM15Capture:
 # ====================================================================
 class TestLowFindings:
     def test_csv_xlsx_formula_injection_guarded(self, tmp_path):
-        import history
+        from qwenlivetranslate import history
         from openpyxl import load_workbook
         s = history.HistoryStore(tmp_path / "h.db")
         s.add("en", "zh", None, "=HYPERLINK(\"http://evil\")", "+cmd", None)
@@ -809,9 +809,9 @@ class TestLowFindings:
         assert ci_judge.main() == 1
 
     def test_anki_tsv_cr_sanitized(self, tmp_path):
-        import settings as st
+        from qwenlivetranslate import settings as st
         st.update(vocab_freq_cutoff=5000)
-        import vocabulary as V
+        from qwenlivetranslate import vocabulary as V
         V._FREQ_LIST = None
         s = V.VocabStore(tmp_path / "v.db")
         s._conn.execute("INSERT INTO vocabulary(word,context,translation,first_ts)"
@@ -824,7 +824,7 @@ class TestLowFindings:
         s.close()
 
     def test_settings_coerce_bad_types(self, tmp_path):
-        import settings as st
+        from qwenlivetranslate import settings as st
         st.SETTINGS_PATH.write_text(json.dumps({
             "font_scale": "abc", "width": "wide", "provider_configs": [],
             "theme": 123, "height": "tall", "max_lines": 9.7, "show_original": 0,
@@ -837,7 +837,7 @@ class TestLowFindings:
 
     def test_theme_icons_in_private_dir(self, qapp):
         import tempfile
-        import theme
+        from qwenlivetranslate import theme
         d = theme.eye_icons(theme.get("dark"))
         base = theme._icon_dir().replace("\\", "/")
         for p in d.values():
@@ -852,7 +852,7 @@ class TestLowFindings:
 # ====================================================================
 class TestM6ReconnectAtomic:
     def test_reconnect_does_not_flash_idle(self, fakes, monkeypatch):
-        import controller as CTRL
+        from qwenlivetranslate import controller as CTRL
         # R19 低-20：monkeypatch 还原类属性（旧版直接赋值污染后续测试）
         monkeypatch.setattr(CTRL.SessionController, "RECONNECT_BACKOFF", (0.2, 0.3, 0.4))
         events = []
@@ -870,9 +870,9 @@ class TestM6ReconnectAtomic:
 
 class TestUnicodeExtractionExtra:
     def test_spanish_and_short_words(self):
-        import settings as st
+        from qwenlivetranslate import settings as st
         st.update(vocab_freq_cutoff=5000)
-        import vocabulary as V
+        from qwenlivetranslate import vocabulary as V
         V._FREQ_LIST = None
         c = V.VocabStore.extract_candidates("La implementación rápida funciona")
         assert "implementación" in c and "rápida" in c

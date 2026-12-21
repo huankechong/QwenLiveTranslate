@@ -1,6 +1,6 @@
 # QwenLiveTranslate 项目交接文档
 
-> 生成日期：2026-09-24 ｜ 更新：2026-12-20（R17~R21 五轮审计修复落地，206 测试全绿）｜ 目标读者：接手本项目的下一个 AI Agent 或人类开发者
+> 生成日期：2026-09-24 ｜ 更新：2026-12-22（v1.3.0：src/ 包化 + God-class 拆分 + R22，220 测试全绿）｜ 目标读者：接手本项目的下一个 AI Agent 或人类开发者
 > 配套记忆：`.workbuddy/memory/2026-*.md`（每日开发日志，含全部决策上下文）
 
 ---
@@ -15,7 +15,7 @@
 PySide6 桌面应用 + PyInstaller 单文件 exe 发布。
 
 - 仓库：https://github.com/huankechong/QwenLiveTranslate（master 已推平，CI windows-latest + Python 3.13）
-- 状态：**v1.2.1 已发布**（R17~R21 五轮第三方审计修复：19 高 / 52 中 / 低若干），206 测试全绿，20 轮审计完成
+- 状态：**v1.3.0 已发布**（2026-12-22，src/ 包化 + God-class 拆分 + R22 重构审计修复；前序 v1.2.1 含 R17~R21 五轮审计修复），220 测试全绿，21 轮审计完成
 - 定位双目标：开源热度（对标 SakiRinn/LiveCaptions-Translator 3746★）+ 作者作品集
 
 ## 2. 技术栈与依赖
@@ -32,59 +32,48 @@ PySide6 桌面应用 + PyInstaller 单文件 exe 发布。
 
 **requirements.txt 与实际 import 逐一对齐，无冗余依赖。**
 
-## 3. 目录结构与模块职责（约 8100 行 Python，含测试）
+## 3. 目录结构与模块职责（src/ 包布局，约 9000 行 Python 含测试）
 
 ```
 qwen-livetranslate/
-├── main.py               # 入口：装配 Console
-├── console.py            # 主控制台 UI（设置/启停/热键/引擎卡片/历史与生词入口/延迟计时口径A）
-├── overlay.py            # 悬浮字幕窗（最复杂：前缀 diff 流式/双约束裁剪/高度分配/动画/拖拽缩放/穿透）
-├── controller.py         # SessionController 状态机（IDLE/CONNECTING/RUNNING/STOPPING/ERROR
-│                         #   + _start_token 竞态防护 + _connect() 失败分支 token 校验 + 5/15/45s×3 重连）
-├── providers/            # 多引擎抽象层：qwen 一体化 + 分离式组合
-│   ├── base.py           #   LiveEngine 门面 + AudioSpec/EngineCaps
-│   ├── registry.py       #   显式注册表（5 预设：1 integrated + 1 ASR + 3 免费 MT）
-│   ├── engine_io.py      #   engine_push_loop 通用推流循环
-│   ├── qwen_livetranslate.py  # QwenEngine：一体化包装（client 类零改动）
-│   ├── vad.py            #   能量 VAD 分句器（自适应噪声底；回调一律锁外执行）
-│   ├── translation_worker.py  # 串行翻译 worker（退避可打断/stop 后在途不回调/drain/utt_id 透传）
-│   ├── pipeline.py       #   SeparatedPipeline：ASR+MT 缝合；utt_id 分配；close 顺序 停输入→drain→停 worker
-│   ├── sigutil.py        #   回调签名探测（utt_id 扩展对旧 2/3 元回调向后兼容）
-│   ├── netutil.py        #   base_url https 校验（回环放行）+ multipart 字段清洗
-│   ├── asr/http_batch.py #   OpenAI 兼容批量 ASR（后台 worker + 队列满丢最旧 + 可重试错误退避）
-│   ├── mt/openai_compat.py # 通用 Chat 翻译（content 空 → permanent；https 校验）
-│   ├── mt/errors.py      #   TranslateError 分类（timeout/network/http/auth/quota/permanent）
-│   └── __init__.py       #   build_engine(cfg, callbacks) 唯一工厂入口；两模式统一走 _resolve()
-├── realtime_client.py    # qwen3.8 WS 协议层（事件路由/聚合字典/信封内收 push_audio/握手期可关）
-├── capture.py            # AudioCapture（mic/loopback；loopback 按设备声道数打开并下混单声道；整数倍组均值重采样）
-├── history.py            # SQLite 历史（WAL+锁；CSV/xlsx 共用 _export_rows；公式注入防护；降级空实现接口齐全）
-├── history_view.py       # 历史窗 UI
-├── settings.py           # settings.json 持久化（DEFAULTS + 原子写 + _RW_LOCK + mutate() 持锁局部改
-│                         #   + resolve_provider_cfg 三级回退 + 字段类型校验 + _base_dir 缓存）
-├── config.py             # 静态常量（__version__/端点/热键）
-├── theme.py              # 深浅主题 token + QSS 生成（图标 PNG 写进程私有临时目录，退出清理）
-├── vocabulary.py         # 生词本存储（Unicode 词提取/A+B 噪音过滤/高频计次/Anki TSV/存量清洗）
-├── vocab_view.py         # 生词本浏览窗（最近/高频/搜索/删除/导出；行 id 走 UserRole；主题联动）
-├── freq_words.txt        # B 层词频表（google-10000 公开数据集，9894 词）
-├── ci_judge.py           # CI 裁决器：只看最后一行 summary（不加载 Qt，退出码可信）
-├── tests/                # 206 测试（pytest，offscreen 可跑，无需音频设备/key；autouse 全隔离）
-│   ├── conftest.py       #   qapp / isolate_user_data / no_network / fakes（patch CTRL.build_engine）
-│   ├── test_controller.py    # 状态机/重连/竞态
-│   ├── test_history.py       # 存储/导出/原子写/字典清理
-│   ├── test_ui_smoke.py      # UI 冒烟/动画/布局/引擎组件
-│   ├── test_r17_audit.py     # R17 审计修复逐项回归（H1~H6/M1~M15/低危）
-│   ├── test_r18_audit.py     # R18 第二轮审计修复回归（H1/H2/M1~M10/低危）
-│   ├── test_r19_audit.py     # R19 第三轮审计修复回归（含穿透装配层的端到端断言）
-│   ├── test_r20_audit.py     # R20 第四轮审计修复回归（操作序列级 + 收尾状态机并发路径）
-│   └── test_r21_audit.py     # R21 第五轮审计修复回归（握手取消/深拷贝/锁序/原子化/RECONNECTING）
-├── .github/workflows/ci.yml  # test（offscreen pytest + ci_judge）→ build → release（打 tag 触发）
-├── README.md / README.en.md  # 中英双语（与实现对齐）
-├── HANDOFF.md            # 本文档
-├── CHANGELOG.md          # Keep a Changelog，1.0.0 起完整
-└── QwenLiveTranslate.spec
+├── main.py               # 根入口：源码模式注入 src/，frozen 走包
+├── src/qwenlivetranslate/
+│   ├── __init__.py       #   透出 __version__
+│   ├── console/          #   主控制台包（Console 由 mixin 组合，门面重导出全部符号）
+│   │   ├── __init__.py   #     Console 重组 + main() + 符号重导出
+│   │   ├── ui.py         #     init_ui / apply_ui_from_cfg / 控件工厂
+│   │   ├── theme_sync.py #     主题/DWM 标题栏/_set_err/key 颜色
+│   │   ├── engine_card.py#     引擎卡片/配置档读写/同域判断/key 状态灯/测试连接
+│   │   ├── events.py     #     事件泵/utt_id 配对/延迟计时/入库/状态映射
+│   │   └── actions.py    #     节流重连/后台启停(_op_lock 序号)/交互/子窗/热键
+│   ├── overlay/          #   悬浮字幕窗包（CaptionOverlay 由 mixin 组合）
+│   │   ├── __init__.py   #     重组 + init_ui + 状态行/清空/延迟角标
+│   │   ├── streaming.py  #     前缀 diff 流式写入/双约束裁剪/句终
+│   │   ├── geometry.py   #     多屏恢复/apply_cfg/nativeEvent/拖拽/几何持久化/穿透
+│   │   └── animation.py  #     淡入淡出/is_fading_out/显隐
+│   ├── controller.py     #   会话状态机（收尾引用计数+Condition/_atomic_start/
+│   │                     #     _connecting_client 握手可取消/ST_RECONNECTING）
+│   ├── realtime_client.py#   qwen3.8 WS 协议层（_connect_done 握手事件/null 防御）
+│   ├── providers/        #   多引擎抽象层（13+2 文件，零 PySide6 依赖）
+│   ├── capture.py        #   音频采集（原生声道下混/组均值重采样）
+│   ├── history.py / history_view.py    # 历史 SQLite + 窗
+│   ├── vocabulary.py / vocab_view.py   # 生词本（CJK 切段/NFC/casefold 搜索）+ 窗
+│   ├── settings.py       #   持久化（deepcopy DEFAULTS/深校验/RLock/锁外通知）
+│   ├── config.py theme.py
+├── tests/                # 206 测试（conftest 注入 src/；autouse 隔离+no_network）
+│   ├── test_r17~r21_audit.py  # 五轮审计修复回归
+│   └── test_r22_refactor_audit.py  # 重构审计修复（门面转发/路径分支断言）
+├── docs/                 # HANDOFF.md（本文）/ MIGRATION.md
+├── tools/make_icon.py    # 图标生成（输出到仓库根 app.ico）
+├── samples/              # E2E wav 样本
+├── ci_judge.py           # CI 裁决器（留根，CI 直调）
+├── QwenLiveTranslate.spec# pathex=['src'] + 36 hiddenimports + datas
+├── start.bat             # python main.py（入口留根）
+├── freq_words.txt app.ico README*.md CHANGELOG.md
+└── .github/workflows/ci.yml
 ```
 
-**模块依赖方向（勿破坏）**：`console → controller → providers.build_engine → realtime_client`；`console/overlay → settings`；`history/vocabulary ← console/history_view/vocab_view`。`providers/` 不依赖 PySide6。
+**模块依赖方向（勿破坏）**：`console → controller → providers.build_engine → realtime_client`；`console/overlay → settings`；`history/vocabulary ← console/history_view/vocab_view`（包内相对导入；console/overlay 门面重导出保持测试 monkeypatch 路径兼容）。`providers/` 不依赖 PySide6。
 
 ## 4. 核心执行流程（读代码的推荐顺序）
 
@@ -114,7 +103,7 @@ pip install -r requirements.txt
 python main.py            # 或 start.bat（需已 setx key）
 
 # 测试（offscreen，无音频/key/外网要求）
-pytest tests/ -q          # 206 用例，约 36s
+pytest tests/ -q          # 220 用例，约 38s（conftest 注入 src/）
 
 # 打包
 pyinstaller --noconfirm QwenLiveTranslate.spec
@@ -161,7 +150,7 @@ dist\QwenLiveTranslate.exe   # 约 64MB 单文件（含 freq_words.txt）
 | 🟡 | console.py 与 overlay.py 继续拆分（God-class 债） | 未开工 |
 | ⚪ P3 | winget 发布 / 延迟统计图 / GPT-Realtime-Translate / 豆包同传 / 本地 whisper | 远期 |
 
-**v1.2.1 已发布**（2026-12-20）：R17~R21 五轮审计修复，206 测试全绿。
+**v1.3.0 已发布**（2026-12-22）：src/ 包化重构 + R22 审计修复 + 文档同步，220 测试全绿。
 
 ## 9. 已知问题与技术债
 
@@ -211,7 +200,7 @@ dist\QwenLiveTranslate.exe   # 约 64MB 单文件（含 freq_words.txt）
 
 ```
 第 1 步：读本交接文档 + 记忆文件
-第 2 步：跑 pytest tests/ -q 确认 206 绿（基线健康检查）
+第 2 步：跑 pytest tests/ -q 确认 220 绿（基线健康检查）
 第 3 步：真机跑一遍 dist exe（R17 涉及 overlay 动画/启停/分离式关闭——见 §8 已完成待发）
 第 4 步：下一版按四件套（CHANGELOG / 版本号 / README / HANDOFF）+ 真机走查
 第 5 步：每次发版走既定节奏：测试→打包→真机验版本号→暂存→用户批三连→CI→Release
@@ -222,7 +211,7 @@ dist\QwenLiveTranslate.exe   # 约 64MB 单文件（含 freq_words.txt）
 ```bash
 git log --oneline -3          # 应见最近发布/修复提交
 git status --short            # 干净（无未提交/未跟踪文件）
-pytest tests/ -q              # 206 passed
+pytest tests/ -q              # 220 passed
 python -c "import config; print(config.__version__)"
 ```
 

@@ -113,41 +113,38 @@ pyinstaller --noconfirm --clean --onefile --windowed --name QwenLiveTranslate --
 | 分离式引擎 401/未授权 | 用引擎卡片「测试连接」定位是识别还是翻译侧：key 填在「引擎 Key」框（同厂商自动同步）或环境变量 `SILICONFLOW_API_KEY` / `ZHIPU_API_KEY`；跨厂商组合需分别配各自的 key |
 | 连接/会话超时 | 检查网络；确认 key 有效（百炼控制台可查）；限流 RPM 10，别高频重启 |
 | 无字幕 | 先看控制台 API Key 指示点是否为绿色、连接是否"就绪"；对着麦克风说话测试（麦克风模式），或确认电脑正在出声（系统声音模式）；仍无输出则点"停止"→"开始同传"重连一次 |
-| 采集失败 | 运行 `python capture.py --list-devices` 检查设备（蓝牙耳机需处于连接状态才会出现在 loopback 列表） |
+| 采集失败 | 运行 `python -m qwenlivetranslate.capture --list-devices`（需先把 src/ 加入 PYTHONPATH，或 `python src/qwenlivetranslate/capture.py --list-devices`）检查设备（蓝牙耳机需处于连接状态才会出现在 loopback 列表） |
 
 ## 6. 文件结构
 
 ```
 qwen-livetranslate/
-├── main.py              # 入口：启动图形控制台
-├── console.py           # 图形控制台（来源/语种/启停/外观/历史入口/延迟开关）
-├── controller.py        # 会话控制器（采集+WS+推流生命周期，启停竞态防护）
-├── realtime_client.py   # WebSocket 协议层（qwen3.8 事件流路由）
-├── providers/          # 多引擎抽象层（LiveEngine 门面/显式注册表/通用推流循环；qwen 一体化包装，多模型支持铺路）
-├── capture.py           # 音频采集（mic / loopback + 重采样；--list-devices 枚举设备）
-├── overlay.py           # 悬浮双语字幕窗（连续速录+句数裁剪+位置记忆+延迟角标+点击穿透）
-├── history.py           # 翻译历史 SQLite 存储（线程安全+CSV/xlsx 双格式导出）
-├── history_view.py      # 历史查看窗（表格/复制/导出/清空）
-├── vocabulary.py        # 生词本存储（Unicode 词提取 / 停用词+词频双层去噪 / Anki TSV）
-├── vocab_view.py        # 生词本浏览窗（最近/高频/搜索/删除/导出）
+├── main.py              # 入口：启动图形控制台（源码模式自动注入 src/）
+├── src/qwenlivetranslate/   # 运行源码包
+│   ├── console/         # 图形控制台（ui/theme_sync/engine_card/events/actions 分模块）
+│   ├── overlay/         # 悬浮双语字幕窗（streaming/geometry/animation 分模块）
+│   ├── controller.py    # 会话控制器（收尾引用计数+握手可取消+原子复活+自动重连）
+│   ├── realtime_client.py   # WebSocket 协议层（qwen3.8 事件流路由）
+│   ├── providers/       # 多引擎抽象层（LiveEngine 门面/注册表/qwen 一体化+分离式管线）
+│   ├── capture.py       # 音频采集（mic / loopback + 重采样；--list-devices 枚举设备）
+│   ├── history.py / history_view.py     # 翻译历史 SQLite 存储 + 查看窗
+│   ├── vocabulary.py / vocab_view.py    # 生词本存储（去噪/Anki TSV）+ 浏览窗
+│   ├── settings.py      # 设置持久化 settings.json（深校验+原子写+持锁局部改）
+│   ├── config.py        # 静态配置（端点/采样参数/热键/版本号）
+│   └── theme.py         # 主题引擎（深/浅 token + QSS 生成 + 几何图标）
+├── tests/               # pytest 套件（220 用例，offscreen 无设备/key 可跑）
+├── docs/                # HANDOFF.md（交接）/ MIGRATION.md（迁移）
+├── tools/make_icon.py   # 应用图标生成脚本（可重跑再生 app.ico）
+├── samples/             # 端到端测试样本 wav（中/英）
 ├── freq_words.txt       # 内置词频表（google-10000，9894 词）
-├── settings.py          # 设置持久化 settings.json（key 白名单落盘；exe 旁存储）
-├── config.py            # 静态配置（端点/采样参数/热键）
-├── theme.py             # 主题引擎（深/浅 token + QSS 生成 + 几何图标）
-├── make_icon.py         # 应用图标生成脚本（Pillow 画「对话双泡」→ app.ico，可重跑再生）
 ├── app.ico              # 应用图标（渐变「译」字，多尺寸）
-├── QwenLiveTranslate.spec  # PyInstaller 打包配置
-├── start.bat            # 双击启动（脚本方式，key 已 setx）
-├── sample_16k.wav       # 端到端测试样本（中文）
-├── sample_en_16k.wav    # 端到端测试样本（英语）
-├── requirements.txt     # 运行时依赖
-├── requirements-dev.txt # 开发/测试依赖（pytest、pyinstaller）
-├── README.en.md         # 英文版 README
-├── CHANGELOG.md         # 更新日志（Keep a Changelog 格式）
-├── HANDOFF.md           # 交接文档（架构 / 流程 / 坑 / 红线）
+├── QwenLiveTranslate.spec  # PyInstaller 打包配置（pathex=src + hiddenimports）
+├── start.bat            # 双击启动（脚本方式）
 ├── ci_judge.py          # CI 测试裁决器（读 pytest 输出判绿）
+├── requirements.txt / requirements-dev.txt
+├── README.en.md / CHANGELOG.md
 ├── LICENSE / CONTRIBUTING.md / CODE_OF_CONDUCT.md
-└── .gitignore / .gitattributes
+└── .gitignore / .gitattributes / .github/
 ```
 
 重新打包：见上文「从源码打包 exe」完整命令。或直接 `pyinstaller --noconfirm QwenLiveTranslate.spec`（spec 已含全部 `--add-data` 与图标配置；**必须带 `theme.py`**，否则 exe 缺主题引擎启动即崩）
@@ -161,7 +158,7 @@ qwen-livetranslate/
 | **推流循环曾加 0.1s sleep → 半速推流**（每 200ms 墙钟只推 100ms 音频，长会话延迟无限增长——短样本 E2E 测不出，真机长会话才暴露） | 节拍由 read_chunk 阻塞读天然保证（~10帧/s 实测），**严禁再加 sleep**（2026-09-20 审计修复） |
 | **`<br>` 不是 QTextBlock**（QTextBrowser 连续速录版句数裁剪踩坑） | `<br>` 是块内软换行（U+2028），按 block 数段落永远是 1，裁剪静默失效；必须按字符级行分隔符扫描后用 QTextCursor 删头部区间（2026-09-19 offscreen 测试抓到） |
 | PySide6 `characterAt()` 返回 str 不是 QChar | 用 `ord(ch)` 取码点，不能 `.unicode()` |
-| E2E 验证结果 | ① 中→德：6.65s 中文 TTS 样本 → ASR 原文逐字正确 → 德语译文完整（`e2e_log.txt`）；② 英→中：英语样本 → 英语原文 + 中文字幕两轮完整输出，逐句对应（`e2e_en2zh_log.txt`）；③ 体验包四件套（句数裁剪/历史/位置记忆/延迟）offscreen 全过（2026-09-19） |
+| E2E 验证结果 | ① 中→德：6.65s 中文 TTS 样本 → ASR 原文逐字正确 → 德语译文完整；② 英→中：英语样本 → 英语原文 + 中文字幕两轮完整输出，逐句对应；③ 体验包四件套（句数裁剪/历史/位置记忆/延迟）offscreen 全过（2026-09-19；验证日志已按临时文件守则清理，结论保留于此） |
 
 ## 8. 协议速查（qwen3.8-livetranslate-flash-realtime）
 

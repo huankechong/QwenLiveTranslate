@@ -32,7 +32,7 @@ def _db_path() -> Path:
     打包成 exe 后 __file__ 指向临时解压目录；Program Files 等
     只读场景由 settings._base_dir 统一回退 %APPDATA%。
     """
-    import settings as _st
+    from . import settings as _st
     return _st._base_dir() / "translation_history.db"
 
 
