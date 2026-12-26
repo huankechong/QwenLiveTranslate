@@ -5,14 +5,14 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-14B8A6.svg)](./LICENSE)
 [![Platform: Windows](https://img.shields.io/badge/Platform-Windows%2010%2F11-0EA5E9.svg)]()
 [![Python: 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)]()
-[![API: Qwen3.8 Realtime](https://img.shields.io/badge/API-Qwen3.8%20Realtime-6E56CF.svg)]()
+[![Engines: Qwen / Gemini / DeepL / Custom](https://img.shields.io/badge/Engines-Qwen%20%7C%20Gemini%20%7C%20DeepL%20%7C%20Custom-6E56CF.svg)]()
 [![CI](https://github.com/huankechong/QwenLiveTranslate/actions/workflows/ci.yml/badge.svg)](../../actions/workflows/ci.yml)
 
-基于阿里云百炼 **Qwen3.8-LiveTranslate-Flash-Realtime** 同传模型（DashScope WebSocket API）的实时双语字幕工具，形态类似 Live Captions Translator：**图形控制台 + 透明置顶悬浮双语字幕**，支持麦克风与系统声音双来源、整段连续字幕、深/浅双主题、外观实时调节。
+实时双语字幕工具，形态类似 Live Captions Translator：**图形控制台 + 透明置顶悬浮双语字幕**，支持麦克风与系统声音双来源、整段连续字幕、深/浅双主题、外观实时调节。默认引擎为阿里云百炼 **Qwen3.8-LiveTranslate-Flash-Realtime**（DashScope WebSocket API），v1.4.0 起可切换 **Gemini 4 Live / DeepL Voice（Aure v2）** 一体化引擎，或用**分离式全自定义组合**（OpenAI / Anthropic / Gemini 兼容协议，自填端点+模型+Key，接 DeepSeek/Ollama/vLLM/中转站等任意服务）。
 
 > 适合场景：看外语视频/会议实时出双语字幕、外语课堂同传辅助、给 OBS/直播叠加字幕条。仅 Windows（依赖 WASAPI 系统声音采集）。
 >
-> v1.3.0：源码重组为标准 src/ 包布局、控制台与字幕窗按职责拆分模块（行为与 v1.2.1 一致）；经五轮独立代码审计加固，220 项自动化测试。
+> v1.4.0：一体化三引擎（Qwen / Gemini 4 Live / DeepL Voice Aure v2）+ 分离式全自定义三协议（OpenAI / Anthropic / Gemini 兼容，老配置自动迁移）+ 控制台三卡折叠分组（全收起约 392px，展开状态记忆）。314 项自动化测试；前序版本经五轮独立代码审计加固。
 
 **深色 / 浅色主题：**
 
@@ -43,11 +43,14 @@
 | 折叠分组 | 引擎/API Key/外观三卡可折叠（点卡片头整行切换，带当前配置摘要）；展开状态记忆重启还原；全收起约 392px，分离式引擎展开 769px 不超屏 |
 | 设置持久化 | settings.json 自动保存（key 仅在本机 settings.json，已 git 忽略；留空则走环境变量），下次启动记住全部偏好 |
 
-## 1. 申请 API Key（付费模型，注意限流）
+## 1. 申请 API Key（按所选引擎）
 
+**Qwen（默认，付费注意限流）**：
 1. 打开 https://bailian.console.aliyun.com/ （阿里云百炼，即 DashScope）
 2. 注册/登录 → 左侧「API-KEY」→「创建新的 API-KEY」→ 复制 `sk-` 开头的 key
 3. 该模型为付费调用（无免费额度时需充值少量金额），限流 RPM 10 / TPM 100K
+
+**其他引擎**：Gemini 在 [AI Studio](https://aistudio.google.com/apikey) 申请（`GEMINI_API_KEY`）；DeepL 在 DeepL 账户 API 页申请（`DEEPL_AUTH_KEY`，`:fx` 结尾为免费层）；分离式自定义引擎用你自选服务商的 key（OpenAI / Anthropic / Gemini / DeepSeek / 硅基流动 / 本地服务等），填进引擎卡片对应输入框即可
 
 ## 2. 环境依赖与安装
 

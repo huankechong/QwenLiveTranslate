@@ -7,14 +7,14 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-14B8A6.svg)](./LICENSE)
 [![Platform: Windows](https://img.shields.io/badge/Platform-Windows%2010%2F11-0EA5E9.svg)]()
 [![Python: 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)]()
-[![API: Qwen3.8 Realtime](https://img.shields.io/badge/API-Qwen3.8%20Realtime-6E56CF.svg)]()
+[![Engines: Qwen / Gemini / DeepL / Custom](https://img.shields.io/badge/Engines-Qwen%20%7C%20Gemini%20%7C%20DeepL%20%7C%20Custom-6E56CF.svg)]()
 [![CI](https://github.com/huankechong/QwenLiveTranslate/actions/workflows/ci.yml/badge.svg)](../../actions/workflows/ci.yml)
 
-A real-time bilingual caption tool built on the **Qwen3.8-LiveTranslate-Flash-Realtime** model (DashScope WebSocket API). It renders as a **graphical console + always-on-top translucent overlay** showing source text and translation side by side — supporting both microphone and system-audio capture, continuous paragraph-style captions, dark/light themes, and live appearance tuning.
+A real-time bilingual caption tool rendered as a **graphical console + always-on-top translucent overlay** showing source text and translation side by side — supporting both microphone and system-audio capture, continuous paragraph-style captions, dark/light themes, and live appearance tuning. The default engine is **Qwen3.8-LiveTranslate-Flash-Realtime** (Alibaba DashScope WebSocket API); since v1.4.0 you can switch to **Gemini 4 Live / DeepL Voice (Aure v2)** integrated engines, or a **fully-custom separated pipeline** (OpenAI / Anthropic / Gemini-compatible protocols — bring your own endpoint+model+key, works with DeepSeek/Ollama/vLLM/proxy gateways and more).
 
 > Typical uses: real-time bilingual subtitles for foreign-language videos/meetings, classroom interpretation aid, or as an OBS/streaming caption bar. Windows only (system-audio capture relies on WASAPI loopback).
 >
-> v1.3.0: source reorganized into a standard src/ package layout; console and overlay split into focused modules (behavior identical to v1.2.1). Hardened through five independent code-audit rounds; 220 automated tests.
+> v1.4.0: three integrated engines (Qwen / Gemini 4 Live / DeepL Voice Aure v2) + fully-custom separated protocols (OpenAI / Anthropic / Gemini-compatible, legacy configs auto-migrate) + collapsible console cards (all-collapsed ~392px, expand state persisted). 314 automated tests; earlier releases hardened through five independent code-audit rounds.
 
 **Dark / Light themes:**
 
@@ -48,11 +48,14 @@ A real-time bilingual caption tool built on the **Qwen3.8-LiveTranslate-Flash-Re
 | Settings persistence | settings.json next to the exe (whitelisted keys; auto-reconnect on changes) |
 | Hotkeys | See table below |
 
-## 1. Get an API Key (paid model, rate-limited)
+## 1. Get an API Key (per selected engine)
 
+**Qwen (default, paid & rate-limited)**:
 1. Open https://bailian.console.aliyun.com/ (Alibaba Cloud Bailian, a.k.a. DashScope)
 2. Sign up / log in → **API-KEY** → **Create** → copy the `sk-` key
 3. The model is billed per call; rate limits: RPM 10 / TPM 100K
+
+**Other engines**: get a Gemini key at [AI Studio](https://aistudio.google.com/apikey) (`GEMINI_API_KEY`); a DeepL key from your DeepL account API page (`DEEPL_AUTH_KEY`, `:fx` suffix = free tier); for the custom separated pipeline use any provider's key (OpenAI / Anthropic / Gemini / DeepSeek / SiliconFlow / local services) and paste it into the engine card fields.
 
 ## 2. Requirements
 

@@ -4,7 +4,13 @@
 
 ## [Unreleased]
 
-P5 控制台折叠分组：治窗口过长（P4 后分离式实测 1000px 超出 800px 屏幕）。314 测试全绿（新增 `tests/test_p5_collapsible.py` 20 项桩测试）。
+## [1.4.0] - 2026-12-26
+
+多引擎大版本：一体化三选一（Qwen / Gemini 4 Live / DeepL Voice Aure v2）+ 分离式全自定义三协议（OpenAI / Anthropic / Gemini 兼容）+ 控制台折叠分组。314 测试全绿。
+
+### P5 控制台折叠分组
+
+治窗口过长（P4 后分离式实测 1000px 超出 800px 屏幕）。新增 `tests/test_p5_collapsible.py` 20 项桩测试。
 
 ### Added
 - **三卡可折叠**（`console/collapsible.py`：`CollapsibleCard` + `ConsoleCollapseMixin`）：翻译引擎 / API Key / 外观三张卡标题行变折叠头（▶/▼ 箭头 + 组名 + 当前配置摘要），点整行展开/收起；摘要实时刷新（引擎「分离式 · OpenAI→Anthropic · 已配置」、Key「已保存/未配置」、外观「字号 1.0x · 不透明度 90%」），复用 `_key_status` 单一判定口径
@@ -22,7 +28,9 @@ P5 控制台折叠分组：治窗口过长（P4 后分离式实测 1000px 超出
 
 ---
 
-P4 分离式引擎全面自定义化：移除硅基流动/智谱预设与同域 Key 跟随，识别侧 2 协议（OpenAI / Gemini 兼容）、翻译侧 3 协议（OpenAI / Anthropic / Gemini 兼容），端点/模型/Key 彻底独立，老配置自动一次性幂等迁移。294 测试全绿（新增 `tests/test_p4_custom_protocols.py` 46 项桩测试）。
+### P4 分离式引擎全面自定义化
+
+移除硅基流动/智谱预设与同域 Key 跟随，识别侧 2 协议（OpenAI / Gemini 兼容）、翻译侧 3 协议（OpenAI / Anthropic / Gemini 兼容），端点/模型/Key 彻底独立，老配置自动一次性幂等迁移。新增 `tests/test_p4_custom_protocols.py` 46 项桩测试。
 
 ### Added
 - **Anthropic 兼容翻译引擎**（`providers/mt/anthropic_compat.py`）：`POST {base_url}/v1/messages`（兼容已带 `/v1` 与尾斜杠归一化），`x-api-key` + `anthropic-version: 2023-06-01`，`max_tokens: 1024`，拼接 `content[]` 中 `type=="text"` 块；`test_connection` 走 `max_tokens=1` 探活；错误分类复用 `mt/errors.py`
@@ -43,7 +51,9 @@ P4 分离式引擎全面自定义化：移除硅基流动/智谱预设与同域 
 
 ---
 
-P3 多引擎扩展：新增 Gemini 4 Live Translate 与 DeepL Voice（Aure v2）两个一体化引擎 + 自定义 OpenAI 兼容翻译引擎。248 测试全绿（新增 28 项 P3 桩测试）。
+### P3 多引擎扩展
+
+新增 Gemini 4 Live Translate 与 DeepL Voice（Aure v2）两个一体化引擎 + 自定义 OpenAI 兼容翻译引擎。新增 28 项 P3 桩测试。
 
 ### Added
 - **Gemini 4 Live 同传（一体化）**：Google Gemini Live API v1beta WebSocket（`gemini-4-live-translate` 模型），语音直进模型出双语字幕（纯字幕模式，不生成音频）；inputTranscription/outputTranscription 增量累积、turnComplete 终稿；goAway 优雅断开走自动重连；Key 用 AI Studio `GEMINI_API_KEY`（引擎卡片「引擎 Key」框或环境变量）
@@ -52,7 +62,7 @@ P3 多引擎扩展：新增 Gemini 4 Live Translate 与 DeepL Voice（Aure v2）
 - **一体化引擎下拉**：翻译引擎卡片新增引擎选择（Qwen / Gemini 4 Live / DeepL Voice），选谁显示谁的「引擎 Key」框（Qwen 仍用通用 API Key 框）；Key 状态灯按所选引擎判定
 - spec hiddenimports 补 `providers.gemini_live` / `providers.deepl_voice`
 
-### 已知限制
+### 已知限制（P3）
 - 两个新引擎仅经协议层桩测试验证（假 WS 流），**真实连通验证待用户持 key 实测**；DeepL Aure v2 需固定源语言且语言对在其支持列表（en/de/fr/es/ja/ko 等）
 
 ## [1.3.0] - 2026-12-22
