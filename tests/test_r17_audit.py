@@ -213,9 +213,9 @@ class TestH4EngineKeyEdit:
         win._on_engine_key_edited()
         data = st.load()
         assert data["theme"] == "light" and data["win_x"] == 123
-        assert data["provider_configs"]["siliconflow_sensevoice"][0]["api_key"] == "sk-abc"
+        assert data["provider_configs"]["custom_openai_asr"][0]["api_key"] == "sk-abc"
         # 内存 cfg 同步
-        assert win.cfg["provider_configs"]["siliconflow_sensevoice"][0]["api_key"] == "sk-abc"
+        assert win.cfg["provider_configs"]["custom_openai_asr"][0]["api_key"] == "sk-abc"
         win.overlay.close(); win.close()
 
     def test_respects_provider_index_and_no_restart_when_unchanged(self, qapp, monkeypatch):
@@ -506,7 +506,7 @@ class TestM4ContentNull:
 
         body = json.dumps({"choices": [{"message": {"content": None,
                                                     "reasoning_content": "..."}}]}).encode()
-        t = OpenAICompatTranslator("sk-x", "m")
+        t = OpenAICompatTranslator("sk-x", "m", base_url="https://api.example.com/v1")
         with mock.patch.object(OC, "safe_urlopen", return_value=FakeResp(body)):
             with pytest.raises(TranslateError) as ei:
                 t.translate("hi", "en", "zh")

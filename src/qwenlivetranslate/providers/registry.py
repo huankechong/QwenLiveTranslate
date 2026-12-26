@@ -44,38 +44,58 @@ register(ProviderSpec(
     env_keys=("DASHSCOPE_API_KEY",),
 ))
 
-# ---- 分离式 ASR（Phase 1）----
+# ---- P3：Gemini 4 Live Translate 一体化（AI Studio key）----
 register(ProviderSpec(
-    kind="asr",
-    id="siliconflow_sensevoice",
-    display_name="硅基流动 SenseVoice（免费）",
-    defaults={"model": "FunAudioLLM/SenseVoiceSmall",
-              "base_url": "https://api.siliconflow.cn/v1"},
-    env_keys=("SILICONFLOW_API_KEY",),
+    kind="integrated",
+    id="gemini_live_translate",
+    display_name="Gemini 4 Live 同传（一体化）",
+    defaults={"model": "gemini-4-live-translate"},
+    env_keys=("GEMINI_API_KEY",),
 ))
 
-# ---- 分离式翻译（Phase 1：三个免费预设，一个类全盖）----
+# ---- P3：DeepL Voice 一体化（Aure v2 自动启用）----
+register(ProviderSpec(
+    kind="integrated",
+    id="deepl_voice",
+    display_name="DeepL Voice 同传（Aure v2）",
+    env_keys=("DEEPL_AUTH_KEY",),
+))
+
+# ---- P4：分离式 ASR（全部自定义，无预设/无默认值/无环境变量回退）----
+register(ProviderSpec(
+    kind="asr",
+    id="custom_openai_asr",
+    display_name="自定义（OpenAI 兼容）",
+    defaults={},
+    env_keys=(),
+))
+register(ProviderSpec(
+    kind="asr",
+    id="custom_gemini_asr",
+    display_name="自定义（Gemini 兼容）",
+    defaults={},
+    env_keys=(),
+))
+
+# ---- P4：分离式翻译（全部自定义，三协议兼容，无预设/无默认值/无环境变量回退）----
 register(ProviderSpec(
     kind="mt",
-    id="siliconflow_chat",
-    display_name="硅基流动 Qwen2.5-7B（免费）",
-    defaults={"model": "Qwen/Qwen2.5-7B-Instruct",
-              "base_url": "https://api.siliconflow.cn/v1"},
-    env_keys=("SILICONFLOW_API_KEY",),
+    id="custom_openai",
+    display_name="自定义（OpenAI 兼容）",
+    defaults={},
+    env_keys=(),
 ))
 register(ProviderSpec(
     kind="mt",
-    id="siliconflow_hunyuan_mt",
-    display_name="硅基流动 混元翻译专用（免费）",
-    defaults={"model": "tencent/Hunyuan-MT-7B",
-              "base_url": "https://api.siliconflow.cn/v1"},
-    env_keys=("SILICONFLOW_API_KEY",),
+    id="custom_anthropic",
+    display_name="自定义（Anthropic 兼容）",
+    defaults={},
+    env_keys=(),
 ))
 register(ProviderSpec(
     kind="mt",
-    id="bigmodel_glm4flash",
-    display_name="智谱 GLM-4.7-Flash（免费）",
-    defaults={"model": "glm-4.7-flash",
-              "base_url": "https://open.bigmodel.cn/api/paas/v4"},
-    env_keys=("ZHIPU_API_KEY", "GLM_API_KEY"),
+    id="custom_gemini",
+    display_name="自定义（Gemini 兼容）",
+    defaults={},
+    env_keys=(),
 ))

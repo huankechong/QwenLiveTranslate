@@ -104,15 +104,48 @@ DEFAULTS = {
     "show_latency": False,      # 在字幕窗显示每句延迟（ms）
     "win_x": None,              # 字幕窗上次位置（None=默认右下角）
     "win_y": None,
-    # ---- 多引擎（Phase 0 预留；Phase 1 起生效） ----
-    "engine_mode": "integrated",   # integrated=一体化 | separated=分离式组合
-    "provider": "qwen_livetranslate",  # integrated 模式的引擎 id
-    "asr_provider": "",            # separated 模式：ASR 引擎 id
-    "mt_provider": "",             # separated 模式：翻译引擎 id
+    # ---- 多引擎（Phase 0 预留；P4 起分离式全自定义三协议）----
+    "engine_mode": "integrated",        # integrated=一体化 | separated=分离式组合
+    "provider": "qwen_livetranslate",   # integrated 模式的引擎 id
+    "asr_provider": "custom_openai_asr",  # separated 模式：ASR 引擎 id
+    "mt_provider": "custom_openai",       # separated 模式：翻译引擎 id
     "provider_configs": {},        # 每引擎多套配置档 {engine_id: [profile,...]}
     # ---- 生词本（P2+） ----
     "vocab_freq_cutoff": 5000,      # B 方案高频过滤档位：词频表前 N 不收（0=关闭）
     "provider_indices": {},        # 每引擎当前用第几档 {engine_id: int}
+    # ---- 控制台折叠分组记忆（P5：True=收起，首次默认仅引擎卡展开）----
+    "ui_collapsed": {
+        "engine": False,
+        "apikey": True,
+        "appearance": True,
+    },
+}
+
+# P4：老预设 id → (新自定义 id, 原默认 base_url, 原默认 model)
+_LEGACY_ASR_PRESETS = {
+    "siliconflow_sensevoice": (
+        "custom_openai_asr",
+        "https://api.siliconflow.cn/v1",
+        "FunAudioLLM/SenseVoiceSmall",
+    ),
+}
+
+_LEGACY_MT_PRESETS = {
+    "siliconflow_chat": (
+        "custom_openai",
+        "https://api.siliconflow.cn/v1",
+        "Qwen/Qwen2.5-7B-Instruct",
+    ),
+    "siliconflow_hunyuan_mt": (
+        "custom_openai",
+        "https://api.siliconflow.cn/v1",
+        "tencent/Hunyuan-MT-7B",
+    ),
+    "bigmodel_glm4flash": (
+        "custom_openai",
+        "https://open.bigmodel.cn/api/paas/v4",
+        "glm-4.7-flash",
+    ),
 }
 
 # 控制台语言选项（代码 -> 中文名）
@@ -221,6 +254,18 @@ def _clean_provider_indices(v) -> dict:
     return out
 
 
+def _clean_ui_collapsed(v) -> dict:
+    """P5：控制台折叠状态校验——缺键/非 bool/非 dict 一律回退 DEFAULTS。"""
+    out = dict(DEFAULTS["ui_collapsed"])
+    if not isinstance(v, dict):
+        return out
+    for key in out:
+        val = v.get(key)
+        if isinstance(val, bool):
+            out[key] = val
+    return out
+
+
 def _coerce(k, v):
     """字段类型 + 范围校验（R18-M5：旧版只验顶层类型、无范围/NaN/嵌套清洗）。
 
@@ -246,6 +291,8 @@ def _coerce(k, v):
         return _clean_provider_configs(v)
     if k == "provider_indices":
         return _clean_provider_indices(v)
+    if k == "ui_collapsed":
+        return _clean_ui_collapsed(v)
     if isinstance(d, bool):
         if isinstance(v, bool):
             return v
@@ -268,6 +315,127 @@ def _coerce(k, v):
     return v
 
 
+def _clamp_idx(raw_idx, n: int) -> int:
+    if n <= 0:
+        return 0
+    try:
+        idx = int(raw_idx or 0)
+    except (TypeError, ValueError):
+        idx = 0
+    return max(0, min(idx, n - 1))
+
+
+def _fill_profile_defaults(prof: dict, base_url: str, model: str) -> bool:
+    """仅在字段缺失或空白时填入旧预设默认值，绝不覆盖用户已有值。"""
+    changed = False
+    if not (prof.get("base_url") or "").strip():
+        prof["base_url"] = base_url
+        changed = True
+    if not (prof.get("model") or "").strip():
+        prof["model"] = model
+        changed = True
+    return changed
+
+
+def _migrate_preset_group(
+    data: dict,
+    field: str,
+    mapping: dict[str, tuple[str, str, str]],
+) -> tuple[bool, str, bool]:
+    """迁移一组旧预设（ASR 或 MT）到对应新自定义 id。
+
+    返回 (changed, active_migrated_key, active_had_profile)。
+    """
+    cfgs = data.setdefault("provider_configs", {})
+    indices = data.setdefault("provider_indices", {})
+    old_active = data.get(field) or ""
+    had_active_profile = old_active in cfgs
+    changed = False
+    active_key = ""
+
+    # 先处理当前选中的旧预设，确保 provider_indices 指向迁入后的原生效档
+    ordered_ids = [old_active] if old_active in mapping else []
+    ordered_ids.extend(k for k in mapping if k != old_active)
+
+    for old_id in ordered_ids:
+        new_id, def_url, def_model = mapping[old_id]
+        is_active = (old_active == old_id)
+        if old_id in cfgs:
+            old_profs = cfgs.pop(old_id)
+            old_idx = _clamp_idx(indices.pop(old_id, 0), len(old_profs))
+            migrated: list[dict] = []
+            for p in old_profs:
+                prof = dict(p) if isinstance(p, dict) else {}
+                _fill_profile_defaults(prof, def_url, def_model)
+                migrated.append(prof)
+            if is_active and migrated:
+                active_key = (migrated[old_idx].get("api_key") or "").strip()
+            if new_id not in cfgs or not cfgs[new_id]:
+                cfgs[new_id] = migrated
+                indices[new_id] = old_idx
+            else:
+                base_len = len(cfgs[new_id])
+                cfgs[new_id].extend(migrated)
+                if is_active:
+                    indices[new_id] = base_len + old_idx
+            changed = True
+        if is_active:
+            data[field] = new_id
+            profs = cfgs.get(new_id)
+            if not isinstance(profs, list) or not profs:
+                profs = [{}]
+                cfgs[new_id] = profs
+            idx = _clamp_idx(indices.get(new_id, 0), len(profs))
+            prof = profs[idx] if isinstance(profs[idx], dict) else {}
+            profs[idx] = prof
+            _fill_profile_defaults(prof, def_url, def_model)
+            indices.setdefault(new_id, idx)
+            if not active_key:
+                active_key = (prof.get("api_key") or "").strip()
+            changed = True
+        if old_id in indices:
+            indices.pop(old_id, None)
+            changed = True
+    return changed, active_key, had_active_profile
+
+
+def migrate_legacy(data: dict) -> bool:
+    """P4：一次性幂等迁移旧预设 id 与配置档。
+
+    返回 True 表示发生了旧预设迁移（调用方应写回磁盘）；空串默认仅做内存归一。
+    """
+    old_asr = data.get("asr_provider") or ""
+    old_mt = data.get("mt_provider") or ""
+    asr_changed, asr_key, _ = _migrate_preset_group(
+        data, "asr_provider", _LEGACY_ASR_PRESETS)
+    mt_changed, _, mt_had_profile = _migrate_preset_group(
+        data, "mt_provider", _LEGACY_MT_PRESETS)
+    changed = asr_changed or mt_changed
+
+    # 若旧配置同用硅基流动且仅 ASR 档存了 key（MT 无独立档，依赖旧版同域同步），
+    # 迁移时一次性拷给 MT 档以保持升级后开箱可用；此后两档彻底独立、不再联动。
+    if (old_asr == "siliconflow_sensevoice"
+            and old_mt in ("siliconflow_chat", "siliconflow_hunyuan_mt")
+            and not mt_had_profile
+            and asr_key):
+        cfgs = data.get("provider_configs") or {}
+        profs = cfgs.get("custom_openai") or []
+        if profs:
+            idx = _clamp_idx((data.get("provider_indices") or {}).get("custom_openai", 0), len(profs))
+            prof = profs[idx]
+            if (isinstance(prof, dict)
+                    and not (prof.get("api_key") or "").strip()
+                    and (prof.get("base_url") or "").rstrip("/") == "https://api.siliconflow.cn/v1"):
+                prof["api_key"] = asr_key
+                changed = True
+
+    if not data.get("asr_provider"):
+        data["asr_provider"] = DEFAULTS["asr_provider"]
+    if not data.get("mt_provider"):
+        data["mt_provider"] = DEFAULTS["mt_provider"]
+    return changed
+
+
 def load() -> dict:
     # R18-M5：读也在 _RW_LOCK（RLock 可重入，供 mutate/update 内部调用）
     with _RW_LOCK:
@@ -276,6 +444,7 @@ def load() -> dict:
         # 文件缺失回退默认时泄漏旧数据（跨配置/跨测试污染）
         import copy
         data = copy.deepcopy(DEFAULTS)
+        migrated = False
         try:
             if SETTINGS_PATH.exists():
                 with open(SETTINGS_PATH, "r", encoding="utf-8") as f:
@@ -285,8 +454,11 @@ def load() -> dict:
                 for k in DEFAULTS:
                     if k in user:
                         data[k] = _coerce(k, user[k])
+                migrated = migrate_legacy(data)
         except Exception:  # noqa: BLE001
             pass
+        if migrated:
+            _save_locked(data)
         return data
 
 

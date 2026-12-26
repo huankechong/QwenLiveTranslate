@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
 
 from .. import config
 from .. import settings as st
+from .collapsible import CollapsibleCard
 
 
 def _btn(text, checkable=False):
@@ -153,61 +154,142 @@ class ConsoleUiMixin:
 
         root.addWidget(card)
 
-        # ---- 翻译引擎（Phase 1：一体化/分离式切换 + ASR/MT 选配）----
-        card_e = QFrame()
-        card_e.setObjectName("card")
-        ce = QVBoxLayout(card_e)
-        ce.setContentsMargins(16, 12, 16, 12)
-        ce.setSpacing(8)
-        ce.addWidget(_lbl("翻译引擎"))
+        # ---- 翻译引擎（Phase 1：一体化/分离式切换 + ASR/MT 选配；P5 可折叠）----
+        self.card_engine = CollapsibleCard(
+            "翻译引擎",
+            collapsed=bool(st.DEFAULTS["ui_collapsed"]["engine"]),
+            body_margins=(16, 8, 16, 10),
+            body_spacing=6,
+            scroll_max_height=480,
+        )
+        ce = self.card_engine.body_layout
+        self.card_engine.toggled.connect(
+            lambda c: self._on_card_toggled("engine", c))
 
         row_mode = QHBoxLayout()
         row_mode.setSpacing(8)
         row_mode.addWidget(_lbl("模式"))
         self.cmb_engine_mode = QComboBox()
-        self.cmb_engine_mode.addItem("Qwen 一体化（推荐）", "integrated")
+        self.cmb_engine_mode.setSizeAdjustPolicy(
+            QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.cmb_engine_mode.setMinimumContentsLength(6)
+        self.cmb_engine_mode.addItem("一体化（推荐）", "integrated")
         self.cmb_engine_mode.addItem("分离式组合（ASR+翻译）", "separated")
         self.cmb_engine_mode.currentIndexChanged.connect(self._on_engine_mode)
         row_mode.addWidget(self.cmb_engine_mode, 1)
         ce.addLayout(row_mode)
 
+        # P3：一体化引擎选择（Qwen / Gemini 4 Live / DeepL Voice）
+        row_engine = QHBoxLayout()
+        row_engine.setSpacing(8)
+        self.lab_engine = _lbl("引擎")
+        self.cmb_engine = QComboBox()
+        self.cmb_engine.setSizeAdjustPolicy(
+            QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.cmb_engine.setMinimumContentsLength(6)
+        row_engine.addWidget(self.lab_engine)
+        row_engine.addWidget(self.cmb_engine, 1)
+        ce.addLayout(row_engine)
+
+        # P3：一体化引擎 Key（选 Gemini/DeepL 时显示；Qwen 用下方通用 API Key）
+        row_ikey = QHBoxLayout()
+        row_ikey.setSpacing(8)
+        self.lab_ikey = _lbl("引擎 Key")
+        self.edit_ikey = QLineEdit()
+        self.edit_ikey.setEchoMode(QLineEdit.Password)
+        self.edit_ikey.editingFinished.connect(self._on_integrated_key_edited)
+        row_ikey.addWidget(self.lab_ikey)
+        row_ikey.addWidget(self.edit_ikey, 1)
+        ce.addLayout(row_ikey)
+
+        # P3（grill 分支②）：DeepL 选中且源语言=自动时的轻提示——
+        # 手选源语言可触发服务端 Aure v2 加速；不强制、不弹窗
+        self.lab_aure_hint = QLabel("")
+        self.lab_aure_hint.setObjectName("dim")
+        self.lab_aure_hint.setWordWrap(True)
+        ce.addWidget(self.lab_aure_hint)
+
+        # P4：分离式识别（ASR）独立三件套（端点/模型/Key 全部自定义、无预设）
         row_asr = QHBoxLayout()
         row_asr.setSpacing(8)
         self.lab_asr = _lbl("识别")
         self.cmb_asr = QComboBox()
+        self.cmb_asr.setSizeAdjustPolicy(
+            QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.cmb_asr.setMinimumContentsLength(6)
         row_asr.addWidget(self.lab_asr)
         row_asr.addWidget(self.cmb_asr, 1)
         ce.addLayout(row_asr)
 
-        row_mt = QHBoxLayout()
-        row_mt.setSpacing(8)
-        self.lab_mt = _lbl("翻译")
-        self.cmb_mt = QComboBox()
-        row_mt.addWidget(self.lab_mt)
-        row_mt.addWidget(self.cmb_mt, 1)
-        ce.addLayout(row_mt)
+        row_aurl = QHBoxLayout()
+        row_aurl.setSpacing(8)
+        self.lab_aurl = _lbl("识别端点")
+        self.edit_aurl = QLineEdit()
+        self.edit_aurl.setPlaceholderText("https://api.openai.com/v1")
+        self.edit_aurl.editingFinished.connect(self._on_asr_field_edited)
+        row_aurl.addWidget(self.lab_aurl)
+        row_aurl.addWidget(self.edit_aurl, 1)
+        ce.addLayout(row_aurl)
 
-        # 引擎 Key（ASR 档；同域 MT 档自动同步；分离式时显示）
+        row_amodel = QHBoxLayout()
+        row_amodel.setSpacing(8)
+        self.lab_amodel = _lbl("识别模型")
+        self.edit_amodel = QLineEdit()
+        self.edit_amodel.setPlaceholderText("如 whisper-1 / gpt-4o-mini-transcribe")
+        self.edit_amodel.editingFinished.connect(self._on_asr_field_edited)
+        row_amodel.addWidget(self.lab_amodel)
+        row_amodel.addWidget(self.edit_amodel, 1)
+        ce.addLayout(row_amodel)
+
         row_ekey = QHBoxLayout()
         row_ekey.setSpacing(8)
         self.lab_ekey = _lbl("识别 Key")
         self.edit_ekey = QLineEdit()
         self.edit_ekey.setEchoMode(QLineEdit.Password)
-        self.edit_ekey.setPlaceholderText("留空则回退环境变量 SILICONFLOW_API_KEY")
+        self.edit_ekey.setPlaceholderText("识别 Key（必填，无环境变量回退）")
         self.edit_ekey.editingFinished.connect(self._on_engine_key_edited)
         row_ekey.addWidget(self.lab_ekey)
         row_ekey.addWidget(self.edit_ekey, 1)
         ce.addLayout(row_ekey)
 
-        # 翻译 Key（跨厂商时单独填；同厂商自动跟随识别 Key。R18-H1：
-        # 旧版没有这个输入框——选智谱/混元时用户无处填 key，只能手改
-        # settings.json，且 _resolve 会静默回落到硅基流动）
+        # P4：分离式翻译（MT）独立三件套（三协议自定义、与识别侧完全独立）
+        row_mt = QHBoxLayout()
+        row_mt.setSpacing(8)
+        self.lab_mt = _lbl("翻译")
+        self.cmb_mt = QComboBox()
+        self.cmb_mt.setSizeAdjustPolicy(
+            QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.cmb_mt.setMinimumContentsLength(6)
+        row_mt.addWidget(self.lab_mt)
+        row_mt.addWidget(self.cmb_mt, 1)
+        ce.addLayout(row_mt)
+
+        row_curl = QHBoxLayout()
+        row_curl.setSpacing(8)
+        self.lab_curl = _lbl("翻译端点")
+        self.edit_curl = QLineEdit()
+        self.edit_curl.setPlaceholderText("https://api.openai.com/v1")
+        self.edit_curl.editingFinished.connect(self._on_custom_field_edited)
+        row_curl.addWidget(self.lab_curl)
+        row_curl.addWidget(self.edit_curl, 1)
+        ce.addLayout(row_curl)
+
+        row_cmodel = QHBoxLayout()
+        row_cmodel.setSpacing(8)
+        self.lab_cmodel = _lbl("翻译模型")
+        self.edit_cmodel = QLineEdit()
+        self.edit_cmodel.setPlaceholderText("如 gpt-4o-mini")
+        self.edit_cmodel.editingFinished.connect(self._on_custom_field_edited)
+        row_cmodel.addWidget(self.lab_cmodel)
+        row_cmodel.addWidget(self.edit_cmodel, 1)
+        ce.addLayout(row_cmodel)
+
         row_mkey = QHBoxLayout()
         row_mkey.setSpacing(8)
         self.lab_mkey = _lbl("翻译 Key")
         self.edit_mkey = QLineEdit()
         self.edit_mkey.setEchoMode(QLineEdit.Password)
-        self.edit_mkey.setPlaceholderText("留空则回退环境变量 ZHIPU_API_KEY / SILICONFLOW_API_KEY")
+        self.edit_mkey.setPlaceholderText("翻译 Key（必填，无环境变量回退）")
         self.edit_mkey.editingFinished.connect(self._on_mt_key_edited)
         row_mkey.addWidget(self.lab_mkey)
         row_mkey.addWidget(self.edit_mkey, 1)
@@ -216,15 +298,19 @@ class ConsoleUiMixin:
         self.btn_engine_test = _btn("测试连接")
         self.btn_engine_test.clicked.connect(self._on_engine_test)
         ce.addWidget(self.btn_engine_test)
-        root.addWidget(card_e)
+        root.addWidget(self.card_engine)
         self._init_engine_card()
 
-        # ---- API Key ----
-        card_k = QFrame()
-        card_k.setObjectName("card")
-        ck = QVBoxLayout(card_k)
-        ck.setContentsMargins(16, 12, 16, 12)
-        ck.setSpacing(8)
+        # ---- API Key（P5 可折叠）----
+        self.card_apikey = CollapsibleCard(
+            "API Key",
+            collapsed=bool(st.DEFAULTS["ui_collapsed"]["apikey"]),
+            body_margins=(16, 8, 16, 10),
+            body_spacing=8,
+        )
+        ck = self.card_apikey.body_layout
+        self.card_apikey.toggled.connect(
+            lambda c: self._on_card_toggled("apikey", c))
         row_k = QHBoxLayout()
         row_k.setSpacing(8)
         lab_k = _lbl("API Key")
@@ -258,14 +344,18 @@ class ConsoleUiMixin:
         self.lbl_key_hint.setObjectName("keyHint")
         self.lbl_key_hint.setAlignment(Qt.AlignCenter)
         ck.addWidget(self.lbl_key_hint)
-        root.addWidget(card_k)
+        root.addWidget(self.card_apikey)
 
-        # ---- 外观 ----
-        card2 = QFrame()
-        card2.setObjectName("card")
-        c2 = QVBoxLayout(card2)
-        c2.setContentsMargins(16, 12, 16, 12)
-        c2.setSpacing(12)
+        # ---- 外观（P5 可折叠）----
+        self.card_appearance = CollapsibleCard(
+            "外观",
+            collapsed=bool(st.DEFAULTS["ui_collapsed"]["appearance"]),
+            body_margins=(16, 10, 16, 12),
+            body_spacing=10,
+        )
+        c2 = self.card_appearance.body_layout
+        self.card_appearance.toggled.connect(
+            lambda c: self._on_card_toggled("appearance", c))
 
         def labeled_slider(text, lo, hi, scale=100):
             row = QHBoxLayout()
@@ -338,7 +428,7 @@ class ConsoleUiMixin:
         row4.addStretch(1)
         c2.addLayout(row4)
 
-        root.addWidget(card2)
+        root.addWidget(self.card_appearance)
 
         # ---- 错误 ----
         self.lbl_err = QLabel("")
@@ -387,3 +477,6 @@ class ConsoleUiMixin:
         self.val_opacity.setText(f"{self.cfg['bg_opacity']:.0%}")
         self.val_hist.setText(f"{int(self.cfg.get('max_lines', 8))}")
         self.val_sent.setText(f"{int(self.cfg.get('display_sentences', 4))}")
+        self._apply_collapsed_from_cfg()   # P5：静默还原折叠态（不写盘）
+        self._refresh_aure_hint()   # P3：启动/外部改档回填后同步 DeepL 提示
+        self._refresh_card_summaries()

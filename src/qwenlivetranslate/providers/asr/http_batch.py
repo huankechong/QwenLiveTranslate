@@ -57,14 +57,18 @@ class HttpBatchAsr:
     """OpenAI 兼容 /audio/transcriptions 客户端（无状态、线程安全只读）。"""
 
     def __init__(self, api_key: str, model: str,
-                 base_url: str = "https://api.siliconflow.cn/v1",
+                 base_url: str = "",
                  language: str | None = None):
         self.api_key = api_key
-        self.model = model
-        self.base_url = base_url.rstrip("/")
+        self.model = (model or "").strip()
+        self.base_url = (base_url or "").strip().rstrip("/")
         self.language = language  # None=自动检测
 
     def transcribe(self, wav_bytes: bytes) -> str:
+        if not self.base_url or not self.model:
+            raise TranslateError("permanent", "自定义识别引擎未配置端点或模型，请在引擎卡片填写")
+        if not (self.api_key or "").strip():
+            raise TranslateError("permanent", "自定义识别引擎未配置 Key")
         if not is_secure_url(self.base_url):
             raise TranslateError("permanent", _UNSECURE_MSG)
         boundary = f"----wb{uuid.uuid4().hex}"
@@ -112,10 +116,12 @@ class HttpBatchAsr:
         return (data.get("text") or "").strip()
 
     def test_connection(self) -> tuple[bool, str]:
+        if not self.base_url:
+            return False, "未配置 ASR 端点（base_url）"
         if not is_secure_url(self.base_url):
             return False, _UNSECURE_MSG
         if not (self.api_key or "").strip():
-            return False, "未配置 ASR 引擎 key（控制台引擎 Key 或环境变量）"
+            return False, "未配置 ASR 引擎 Key（必填，无环境变量回退）"
         req = urllib.request.Request(
             f"{self.base_url}/models",
             headers={"Authorization": f"Bearer {clean_header_value(self.api_key)}"})
@@ -143,7 +149,7 @@ class BatchAsrStream:
     display_name = "批量 ASR"
     audio_spec = AudioSpec(16000)
 
-    def __init__(self, client: HttpBatchAsr, on_source, on_status, on_error,
+    def __init__(self, client, on_source, on_status, on_error,
                  sample_rate: int = 16000, retry_backoffs: tuple = (1.0, 2.0)):
         self._client = client
         self.on_source = on_source      # (speaker, text, final)
@@ -276,18 +282,16 @@ class BatchAsrStream:
         G-审计 M14：旧版无 key 也返回 True → 会话进 RUNNING，第一句才 401。
         现在缺 key / 非 https 端点直接失败并给出可读原因。"""
         if not (self._client.api_key or "").strip():
-            # R19 低-19：env 名按注册表动态取（不硬编码硅基）
-            env_hint = "SILICONFLOW_API_KEY"
-            try:
-                from .. import registry
-                for spec in registry.iter_by_kind("asr"):
-                    if self._client.model == (spec.defaults or {}).get("model", ""):
-                        env_hint = " / ".join(spec.env_keys) or env_hint
-                        break
-            except Exception:  # noqa: BLE001
-                pass
             _safe(self.on_error_cb,
-                  f"未配置 ASR 引擎 key：请在控制台填「识别 Key」或设置 {env_hint} 环境变量")
+                  "未配置 ASR 引擎 key：请在控制台填「识别 Key」")
+            return False
+        if not (self._client.base_url or "").strip():
+            _safe(self.on_error_cb,
+                  "未配置 ASR 端点（base_url）：请在引擎卡片填写")
+            return False
+        if not (self._client.model or "").strip():
+            _safe(self.on_error_cb,
+                  "未配置 ASR 模型：请在引擎卡片填写")
             return False
         if not is_secure_url(self._client.base_url):
             _safe(self.on_error_cb, f"ASR {_UNSECURE_MSG}")

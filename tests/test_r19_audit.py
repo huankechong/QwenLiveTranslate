@@ -122,7 +122,7 @@ class TestR19H2ResolveEmpty:
         assert r2["api_key"] == "sk-env"
         # 无关引擎存在与否不得反转结果
         r3 = _resolve({"api_key": "sk-disk-top",
-                       "provider_configs": {"siliconflow_chat": [{"api_key": "x"}]}},
+                       "provider_configs": {"custom_openai": [{"api_key": "x"}]}},
                       "qwen_livetranslate")
         assert r3["api_key"] == r["api_key"]
 
@@ -136,10 +136,10 @@ class TestR19H2ResolveEmpty:
 
     def test_whitespace_model_not_override(self):
         from qwenlivetranslate.providers import _resolve
-        r = _resolve({"provider_configs": {"siliconflow_chat": [
-            {"model": "   ", "base_url": "  "}]}}, "siliconflow_chat")
-        assert r["model"] == "Qwen/Qwen2.5-7B-Instruct"
-        assert r["base_url"] == "https://api.siliconflow.cn/v1"
+        r = _resolve({"provider_configs": {"gemini_live_translate": [
+            {"model": "   ", "base_url": "  "}]}}, "gemini_live_translate")
+        assert r["model"] == "gemini-4-live-translate"
+        assert "base_url" not in r
 
 
 # ====================================================================
@@ -345,40 +345,44 @@ class TestR19M4ClientHardening:
 # ====================================================================
 class TestR19M5M6Console:
     def test_same_domain_uses_effective_url(self, qapp):
+        """P4 改写：即使 ASR/MT 配置相同 base_url，两档 Key 仍完全独立、互不跟随。"""
         from qwenlivetranslate import settings as st
         from qwenlivetranslate import console as C
-        from qwenlivetranslate.providers import registry as reg
+        from qwenlivetranslate.providers import _resolve
+        st.update(engine_mode="separated",
+                  asr_provider="custom_openai_asr", mt_provider="custom_openai",
+                  provider_configs={
+                      "custom_openai_asr": [{"base_url": "https://api.openai.com/v1",
+                                             "model": "whisper-1", "api_key": "sk-asr"}],
+                      "custom_openai": [{"base_url": "https://api.openai.com/v1",
+                                         "model": "gpt-4o-mini", "api_key": "sk-mt"}],
+                  })
         win = C.Console()
-        win.show()
-        qapp.processEvents()
-        win.cmb_engine_mode.setCurrentIndex(1)
-        qapp.processEvents()
-        asr_pid = win.cmb_asr.currentData()
-        mt_pid = "siliconflow_chat"
-        # 默认同域
-        assert win._same_domain(reg, asr_pid, mt_pid)
-        # 档内把 MT base_url 改到智谱 → 不再同域（旧版只看 registry 默认）
-        st.update(provider_configs={mt_pid: [{"base_url": "https://open.bigmodel.cn/api/paas/v4"}]})
-        win.cfg = st.load()
-        assert not win._same_domain(reg, asr_pid, mt_pid)
-        # user@host 把戏不再误判
-        st.update(provider_configs={mt_pid: [{"base_url": "https://user@api.siliconflow.cn/v1"}]})
-        win.cfg = st.load()
-        assert win._same_domain(reg, asr_pid, mt_pid)
+        assert not hasattr(win, "_same_domain")
+        cfg = st.load()
+        assert _resolve(cfg, "custom_openai_asr")["api_key"] == "sk-asr"
+        assert _resolve(cfg, "custom_openai")["api_key"] == "sk-mt"
         win.overlay.close(); win.close()
 
     def test_mt_key_readonly_when_same_vendor(self, qapp):
+        """P4 改写：任意 ASR×MT 组合下「翻译 Key」框始终可编辑且无「自动同步」文案。"""
+        from qwenlivetranslate import settings as st
         from qwenlivetranslate import console as C
+        st.update(engine_mode="separated",
+                  provider_configs={
+                      "custom_openai_asr": [{"base_url": "https://api.openai.com/v1"}],
+                      "custom_openai": [{"base_url": "https://api.openai.com/v1"}],
+                  })
         win = C.Console()
         win.show()
         qapp.processEvents()
-        win.cmb_engine_mode.setCurrentIndex(1)
-        qapp.processEvents()
-        assert win.edit_mkey.isReadOnly()      # 默认硅基+硅基同域
-        i = win.cmb_mt.findData("bigmodel_glm4flash")
-        win.cmb_mt.setCurrentIndex(i)
-        qapp.processEvents()
-        assert not win.edit_mkey.isReadOnly()  # 跨厂商可编辑
+        for a_idx in range(win.cmb_asr.count()):
+            win.cmb_asr.setCurrentIndex(a_idx)
+            for m_idx in range(win.cmb_mt.count()):
+                win.cmb_mt.setCurrentIndex(m_idx)
+                qapp.processEvents()
+                assert not win.edit_mkey.isReadOnly()
+                assert "自动同步" not in win.edit_mkey.placeholderText()
         win.overlay.close(); win.close()
 
     def test_separated_key_light_ignores_dashscope_top(self, qapp, monkeypatch):

@@ -12,6 +12,23 @@ WS_URL = (
 # 探活端点（test_connection 用；与 realtime 端点同源不同路径）
 DASHSCOPE_MODELS_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1/models"
 
+# ---- P3：Gemini 4 Live Translate（一体化，AI Studio API key 路径）----
+GEMINI_API_KEY_ENV = "GEMINI_API_KEY"
+GEMINI_LIVE_MODEL = "gemini-4-live-translate"
+# Live API v1beta BidiGenerateContent WebSocket（AI Studio key 走 query 鉴权）
+GEMINI_LIVE_WS = (
+    "wss://generativelanguage.googleapis.com/ws/"
+    "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+)
+# 探活：列模型（AI Studio key）
+GEMINI_MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+
+# ---- P3：DeepL Voice（一体化，Aure v2 会话符合条件时服务端自动启用）----
+DEEPL_API_KEY_ENV = "DEEPL_AUTH_KEY"
+DEEPL_VOICE_SESSION_URL = "https://api.deepl.com/v3/voice/realtime"
+# 免费层 key 以 :fx 结尾，走 api-free 域
+DEEPL_VOICE_SESSION_URL_FREE = "https://api-free.deepl.com/v3/voice/realtime"
+
 # ============ 音频 ============
 SAMPLE_RATE = 16000        # DashScope realtime 要求 16kHz
 CHANNELS = 1

@@ -94,13 +94,21 @@ class SeparatedPipeline(LiveEngine):
             return False
         # R21-M4：MT 侧对称预检（旧版只查 ASR——跨厂商漏填翻译 key 照常
         # RUNNING，每句翻译逐句 401 重复发无效外网请求）。
-        # 只预检 OpenAICompatTranslator 系（有 base_url/api_key 属性）；
+        # 只预检有 base_url/api_key 属性的 HTTP 翻译器；
         # 测试桩/自定义 translator 无这些属性时跳过（鸭子类型兼容）。
         tr = self._worker.translator
         if hasattr(tr, "base_url") and hasattr(tr, "api_key"):
             from .netutil import is_secure_url
+            if not (tr.base_url or "").strip():
+                _safe_cb(self.on_error, "未配置翻译端点（base_url）：请在引擎卡片填写")
+                self._asr.close()
+                return False
             if not is_secure_url(tr.base_url):
                 _safe_cb(self.on_error, "翻译 base_url 必须是 https://（本机地址除外）")
+                self._asr.close()
+                return False
+            if hasattr(tr, "model") and not (tr.model or "").strip():
+                _safe_cb(self.on_error, "未配置翻译模型：请在引擎卡片填写")
                 self._asr.close()
                 return False
             if not (tr.api_key or "").strip():
@@ -109,7 +117,7 @@ class SeparatedPipeline(LiveEngine):
                 host = (_up.urlsplit(tr.base_url).hostname or "").lower()
                 if host not in ("localhost", "127.0.0.1", "::1"):
                     _safe_cb(self.on_error,
-                             "未配置翻译引擎 key：请在控制台填「翻译 Key」或设置对应环境变量")
+                             "未配置翻译引擎 key：请在控制台填「翻译 Key」")
                     self._asr.close()
                     return False
         self._worker.start()

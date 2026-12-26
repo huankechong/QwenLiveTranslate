@@ -26,7 +26,7 @@
 |---|---|
 | **深/浅双主题** | 标题栏 ☀/🌙 一键切换（记忆偏好）：teal→sky 渐变强调色（#14B8A6→#0EA5E9，主按钮/滑杆/选中态）+ 冷调青灰中性色阶；全控件文字居中；字幕窗恒深色保证叠视频可读 |
 | 图形控制台 | 来源（麦克风/系统声音）、**源语言（自动识别/德/英/中/日/法/西/俄）**与目标语种点选即存，一键启停，状态实时显示 |
-| Key 管理 | 控制台内直接粘贴保存 key（密码框可显显隐，存本地 settings.json；留空回退环境变量）。一体化：`DASHSCOPE_API_KEY`；分离式：引擎卡片内「识别 Key / 翻译 Key」分别配（同厂商自动同步、跨厂商独立填），或环境变量 `SILICONFLOW_API_KEY` / `ZHIPU_API_KEY` |
+| Key 管理 | 控制台内直接粘贴保存 key（密码框可显隐，存本地 settings.json）。一体化按所选引擎（留空回退环境变量）：Qwen `DASHSCOPE_API_KEY` / Gemini `GEMINI_API_KEY` / DeepL `DEEPL_AUTH_KEY`（Gemini/DeepL 用引擎卡片「引擎 Key」框）；分离式（P4）：全部为自定义协议，**无预设、无环境变量回退、不同域同步**——「识别（端点/模型/Key）」与「翻译（端点/模型/Key）」六项各自独立必填 |
 | 字幕清理 | **🗑 清空字幕**按钮 / 快捷键 Ctrl+Alt+Backspace，一键清除当前+历史字幕条 |
 | 实时同传 | 语音 → 原文（ASR）→ 译文，双语同屏流式刷新 |
 | **断线自愈** | 意外断开自动重连（5s/15s/45s 退避 ×3），重连期间字幕保留、可随时手动接管；多屏按所在屏钳制 |
@@ -34,12 +34,13 @@
 | **边缘缩放** | **拖字幕条左/右边缘调宽度、下边缘/右下角调高度**（所见即所得，松手持久化；双击字幕条恢复自适应高度；宽度钳制屏内） |
 | 字幕增强 | 字号 0.7~2.0x、背景不透明度、最大行数实时滑杆调节（**启动即显数值**）；显示原文/延迟开关（宽度直接拖字幕条边缘） |
 | 保留句数上限 | **display_sentences 滑杆（1~10）**：整段化后原文/译文各自保留的句数（超出删最旧整句）；句子**连成整段**——CJK 无缝、拉丁句间智能空格 |
-| 多引擎 | 控制台"翻译引擎"卡片：**Qwen 一体化**（默认）或**分离式组合**（硅基流动 SenseVoice 识别 + 3 个免费翻译引擎任选：Qwen2.5 / 混元 MT / GLM-4.7-Flash）；一键测试连接、运行中热切换 |
+| 多引擎 | 控制台"翻译引擎"卡片：**一体化三选一**——Qwen（默认）/ **Gemini 4 Live 同传**（AI Studio key）/ **DeepL Voice 同传**（Aure v2：手选源语言自动加速）；或**分离式全自定义组合**（识别 2 协议：自定义 OpenAI 兼容 / 自定义 Gemini 兼容；翻译 3 协议：自定义 OpenAI 兼容 / 自定义 Anthropic 兼容 / 自定义 Gemini 兼容；端点/模型/Key 各自独立必填，兼容 DeepSeek/硅基流动/智谱/Ollama/vLLM 等；旧版硅基/智谱配置启动时自动一次性迁移）；一键测试连接、运行中热切换 |
 | 生词本 | 句终自动采集生词（智能去噪：词频前 5000 已会词不收，实测去噪 75%）；高频排序即复习优先级；**一键导出 Anki TSV**（word + 出处句 + 释义） |
 | 翻译历史 | **🕘 历史**按钮打开历史窗：SQLite 落库每句终稿（时间/语种/原文/译文/延迟），双击行复制译文，一键导出 Excel(.xlsx)（真日期单元格+样式列宽，Excel 打开不乱）/ CSV（UTF-8-BOM），可清空 |
 | 窗口位置记忆 | 字幕窗拖到哪，下次启动在哪（松手即存 settings.json；含屏幕边界校验） |
 | 显示延迟 | **⚡ 显示延迟**开关：字幕窗左上角实时显示每句翻译延迟（静音断句 speech_stopped → 译文终稿，毫秒，不含说话时长） |
 | 双来源 | 麦克风（对话/口语练习）/ 系统声音 loopback（网课/视频/会议），运行中热切换自动重连 |
+| 折叠分组 | 引擎/API Key/外观三卡可折叠（点卡片头整行切换，带当前配置摘要）；展开状态记忆重启还原；全收起约 392px，分离式引擎展开 769px 不超屏 |
 | 设置持久化 | settings.json 自动保存（key 仅在本机 settings.json，已 git 忽略；留空则走环境变量），下次启动记住全部偏好 |
 
 ## 1. 申请 API Key（付费模型，注意限流）
@@ -54,7 +55,7 @@
 |---|---|
 | 操作系统 | Windows 10/11（系统声音采集依赖 WASAPI loopback） |
 | Python | 3.10+（exe 方式无需） |
-| 网络 | 能访问 `dashscope.aliyuncs.com` |
+| 网络 | 能访问所选引擎服务商：`dashscope.aliyuncs.com`（Qwen）/ `generativelanguage.googleapis.com`（Gemini）/ `api.deepl.com`（DeepL）/ 你自填的 OpenAI·Anthropic·Gemini 兼容端点（分离式） |
 
 ```powershell
 pip install -r requirements.txt
@@ -65,7 +66,7 @@ pip install -r requirements.txt
 ## 3. 运行
 
 ### 方式一：exe（推荐）
-从 [Releases](../../releases) 下载 `QwenLiveTranslate.exe`（约 72MB 单文件，无需 Python 环境）。
+从 [Releases](../../releases) 下载 `QwenLiveTranslate.exe`（约 69MB 单文件，无需 Python 环境）。
 - 前提：系统环境变量 `DASHSCOPE_API_KEY` 已 setx（用户级即可）
 - 首次启动比脚本慢几秒（自解压）；settings.json 存在 exe 同目录
 - 换电脑：拷 exe + 在新机 setx key 即可
@@ -112,7 +113,9 @@ pyinstaller --noconfirm --clean --onefile --windowed --name QwenLiveTranslate --
 | 现象 | 处理 |
 |---|---|
 | 提示未设置 key | 确认已 `setx DASHSCOPE_API_KEY "sk-xxx"`（用户级，setx 后需**新开**终端/双击才生效；脚本方式也可当前会话 `$env:` 临时设） |
-| 分离式引擎 401/未授权 | 用引擎卡片「测试连接」定位是识别还是翻译侧：key 填在「引擎 Key」框（同厂商自动同步）或环境变量 `SILICONFLOW_API_KEY` / `ZHIPU_API_KEY`；跨厂商组合需分别配各自的 key |
+| 分离式引擎 401/未授权或无法连接 | 用引擎卡片「测试连接」定位是识别还是翻译侧：分离式全部自定义、**无环境变量回退、不同域同步**，识别 Key 与翻译 Key 需分别填写各自配置档；检查端点路径是否匹配协议（OpenAI 兼容填带 `/v1` 或 `/v4` 基址、Anthropic 填 `https://api.anthropic.com`、Gemini 填 `https://generativelanguage.googleapis.com`，已带 `/v1` 或 `/v1beta` 也会自动归一化） |
+| Gemini/DeepL 无字幕或报错 | 引擎卡片选对引擎后在「引擎 Key」框填 key（或环境变量 `GEMINI_API_KEY` / `DEEPL_AUTH_KEY`）；Gemini key 在 [AI Studio](https://aistudio.google.com/apikey) 申请，DeepL key 在 DeepL 账户 API 页申请（`:fx` 结尾免费层自动走 api-free 域）；DeepL 想启用 Aure v2 加速需**手选源语言**（自动检测走标准引擎） |
+| 自定义分离式引擎不生效 | 识别侧（OpenAI/Gemini 兼容）与翻译侧（OpenAI/Anthropic/Gemini 兼容）的端点/模型/Key **六项均必填**（无预设默认、无环境变量回退）；状态灯会指明缺「识别」还是「翻译」；本机 Ollama/vLLM 请先启动服务；用「测试连接」验证；旧版硅基/智谱配置升级后首次加载会自动迁入自定义档 |
 | 连接/会话超时 | 检查网络；确认 key 有效（百炼控制台可查）；限流 RPM 10，别高频重启 |
 | 无字幕 | 先看控制台 API Key 指示点是否为绿色、连接是否"就绪"；对着麦克风说话测试（麦克风模式），或确认电脑正在出声（系统声音模式）；仍无输出则点"停止"→"开始同传"重连一次 |
 | 采集失败 | 运行 `python -m qwenlivetranslate.capture --list-devices`（需先把 src/ 加入 PYTHONPATH，或 `python src/qwenlivetranslate/capture.py --list-devices`）检查设备（蓝牙耳机需处于连接状态才会出现在 loopback 列表） |
@@ -123,18 +126,18 @@ pyinstaller --noconfirm --clean --onefile --windowed --name QwenLiveTranslate --
 qwen-livetranslate/
 ├── main.py              # 入口：启动图形控制台（源码模式自动注入 src/）
 ├── src/qwenlivetranslate/   # 运行源码包
-│   ├── console/         # 图形控制台（ui/theme_sync/engine_card/events/actions 分模块）
+│   ├── console/         # 图形控制台（ui/theme_sync/engine_card/events/actions/collapsible 分模块）
 │   ├── overlay/         # 悬浮双语字幕窗（streaming/geometry/animation 分模块）
 │   ├── controller.py    # 会话控制器（收尾引用计数+握手可取消+原子复活+自动重连）
 │   ├── realtime_client.py   # WebSocket 协议层（qwen3.8 事件流路由）
-│   ├── providers/       # 多引擎抽象层（LiveEngine 门面/注册表/qwen 一体化+分离式管线）
+│   ├── providers/       # 多引擎抽象层（LiveEngine 门面/注册表/qwen+gemini+deepl 一体化+分离式管线）
 │   ├── capture.py       # 音频采集（mic / loopback + 重采样；--list-devices 枚举设备）
 │   ├── history.py / history_view.py     # 翻译历史 SQLite 存储 + 查看窗
 │   ├── vocabulary.py / vocab_view.py    # 生词本存储（去噪/Anki TSV）+ 浏览窗
 │   ├── settings.py      # 设置持久化 settings.json（深校验+原子写+持锁局部改）
 │   ├── config.py        # 静态配置（端点/采样参数/热键/版本号）
 │   └── theme.py         # 主题引擎（深/浅 token + QSS 生成 + 几何图标）
-├── tests/               # pytest 套件（220 用例，offscreen 无设备/key 可跑）
+├── tests/               # pytest 套件（314 用例，offscreen 无设备/key 可跑）
 ├── docs/                # HANDOFF.md（交接）/ MIGRATION.md（迁移）
 ├── tools/make_icon.py   # 应用图标生成脚本（可重跑再生 app.ico）
 ├── samples/             # 端到端测试样本 wav（中/英）
@@ -180,7 +183,7 @@ qwen-livetranslate/
 
 ## 隐私说明
 
-- API key 仅存本机（环境变量或 settings.json），不经过任何第三方服务器，直连所选引擎服务商：一体化为阿里云 DashScope；分离式为硅基流动（识别/翻译）与智谱 GLM（翻译）
+- API key 仅存本机（环境变量或 settings.json），不经过任何第三方服务器，直连所选引擎服务商：一体化为阿里云 DashScope / Google Gemini / DeepL；分离式直连你自填的 OpenAI / Anthropic / Gemini 兼容端点（含本机 Ollama/vLLM 或硅基流动、智谱等兼容服务）
 - 翻译历史与生词本存本地 SQLite（`translation_history.db` / `vocabulary.db`），不上传
 - 音频仅实时推流至所选引擎做识别翻译，不落盘
 

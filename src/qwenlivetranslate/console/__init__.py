@@ -18,6 +18,7 @@ from .. import settings as st
 from ..controller import SessionController
 from ..overlay import CaptionOverlay
 from .actions import ConsoleActionsMixin, _HotkeyRelay
+from .collapsible import CollapsibleCard, ConsoleCollapseMixin
 from .engine_card import ConsoleEngineCardMixin, _EngineTestRelay
 from .events import (
     ConsoleEventsMixin,
@@ -31,6 +32,7 @@ from .ui import ConsoleUiMixin, _btn, _lbl, _val_lbl
 
 class Console(
     ConsoleUiMixin,
+    ConsoleCollapseMixin,
     ConsoleThemeMixin,
     ConsoleEngineCardMixin,
     ConsoleEventsMixin,
@@ -65,6 +67,7 @@ class Console(
         self._op_lock = threading.Lock()   # R21 低-3：_op_seq/_op_pending 跨线程保护
         self._op_seq = 0
         self._op_pending = 0
+        self._ui_ready = False
 
         self.overlay = CaptionOverlay(self.cfg)
         self.overlay.show()
@@ -73,6 +76,9 @@ class Console(
         self.apply_ui_from_cfg()
         self._apply_theme()
         self.refresh_key_status()
+        self._refresh_appearance_summary()
+        self._ui_ready = True
+        self._sync_window_height()
 
         # 事件泵：controller 线程 -> Qt 主线程
         self.timer = QTimer(self)
@@ -160,6 +166,7 @@ def main():
 
 __all__ = [
     "Console",
+    "CollapsibleCard",
     "main",
     "SPEECH_STARTED_MARK",
     "SPEECH_STOPPED_MARK",
@@ -218,4 +225,5 @@ _install_facade({
     "_btn": [_sys.modules[__name__ + ".ui"]],
     "_lbl": [_sys.modules[__name__ + ".ui"]],
     "_val_lbl": [_sys.modules[__name__ + ".ui"]],
+    "CollapsibleCard": [_sys.modules[__name__ + ".collapsible"]],
 })

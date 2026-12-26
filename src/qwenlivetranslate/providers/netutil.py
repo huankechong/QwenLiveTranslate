@@ -60,6 +60,16 @@ def clean_header_value(value: str) -> str:
     return (str(value) if value is not None else "").replace("\r", "").replace("\n", "")
 
 
+def strip_url_suffixes(base_url: str, suffixes: tuple[str, ...]) -> str:
+    """归一化端点 base_url：去空白与尾斜杠，并按顺序剥离已带的已知路径后缀。"""
+    u = (base_url or "").strip().rstrip("/")
+    for sfx in suffixes:
+        if u.endswith(sfx):
+            u = u[: -len(sfx)].rstrip("/")
+            break
+    return u
+
+
 class _NoCrossOriginRedirect(urllib.request.HTTPRedirectHandler):
     """拒绝降级/跨源重定向（带 key 的请求只允许同 scheme+host 内跳转）。"""
 

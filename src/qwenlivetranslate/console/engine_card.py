@@ -8,7 +8,6 @@ import threading
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QLineEdit
 
-from .. import config
 from .. import settings as st
 
 
@@ -21,8 +20,40 @@ class _EngineTestRelay(QObject):
     done = Signal(bool, str)
 
 
+_ASR_PLACEHOLDERS = {
+    "custom_openai_asr": (
+        "https://api.openai.com/v1",
+        "如 whisper-1 / gpt-4o-mini-transcribe / FunAudioLLM/SenseVoiceSmall",
+        "识别 Key（必填，无环境变量回退）",
+    ),
+    "custom_gemini_asr": (
+        "https://generativelanguage.googleapis.com",
+        "如 gemini-2.5-flash",
+        "Gemini Key（必填，无环境变量回退）",
+    ),
+}
+
+_MT_PLACEHOLDERS = {
+    "custom_openai": (
+        "https://api.openai.com/v1",
+        "如 gpt-4o-mini / deepseek-chat / glm-4.7-flash",
+        "翻译 Key（必填，无环境变量回退）",
+    ),
+    "custom_anthropic": (
+        "https://api.anthropic.com",
+        "如 claude-sonnet-4-5",
+        "Anthropic Key（必填，无环境变量回退）",
+    ),
+    "custom_gemini": (
+        "https://generativelanguage.googleapis.com",
+        "如 gemini-2.5-flash",
+        "Gemini Key（必填，无环境变量回退）",
+    ),
+}
+
+
 class ConsoleEngineCardMixin:
-    """引擎模式/下拉选配、Key 状态灯推导、档内 Key 读写与测试连接。"""
+    """引擎模式/下拉选配、Key 状态灯推导、档内配置读写与测试连接。"""
 
     def _engine_key_ready(self, pid: str) -> bool:
         """单引擎 key 是否就绪（档内 → 该厂商 env；R20-M2）。"""
@@ -35,46 +66,66 @@ class ConsoleEngineCardMixin:
                 return True
         return False
 
+    def _custom_triplet_ready(self, pid: str) -> bool:
+        """P4：分离式自定义引擎三项（端点/模型/Key）全填才就绪（无 env 回退）。"""
+        prof = self._profile_ro(pid)
+        return bool(
+            (prof.get("base_url") or "").strip()
+            and (prof.get("model") or "").strip()
+            and (prof.get("api_key") or "").strip()
+        )
+
     def _key_status(self) -> tuple[bool, str]:
         """按当前引擎模式推导 (是否就绪, 状态文案)。
 
-        R20-M2：旧版文案无条件先查顶层 DashScope key——分离式只存过
-        DashScope key 时红灯配「Key 已保存」文案；且一体化不查档内 key、
-        分离式 or 判断跨厂商只配一侧也亮绿灯。现按模式分支：
-        - 一体化：qwen 档内 key → 顶层 api_key → DASHSCOPE_API_KEY
-        - 分离式：ASR 与 MT 分别判（同域 MT 跟随 ASR，R20-H3 口径），
-          缺一侧文案指明缺哪侧。"""
-        from ..providers import registry as reg
+        R20-M2：文案与颜色同源，按模式分支：
+        - 一体化：qwen 档内 key → DASHSCOPE_API_KEY → 顶层 api_key
+        - 分离式（P4）：识别三项全填 && 翻译三项全填才绿，缺哪侧文案指明。"""
         if self.cfg.get("engine_mode") == "separated":
-            asr_pid = self.cfg.get("asr_provider") or "siliconflow_sensevoice"
-            mt_pid = self.cfg.get("mt_provider") or "siliconflow_chat"
-            asr_ok = self._engine_key_ready(asr_pid)
-            # 同域 MT 跟随 ASR key（解析层 R20-H3 同口径）
-            mt_ok = self._engine_key_ready(mt_pid) or (
-                asr_ok and self._same_domain(reg, asr_pid, mt_pid))
+            asr_pid = self.cfg.get("asr_provider") or "custom_openai_asr"
+            mt_pid = self.cfg.get("mt_provider") or "custom_openai"
+            asr_ok = self._custom_triplet_ready(asr_pid)
+            mt_ok = self._custom_triplet_ready(mt_pid)
             if asr_ok and mt_ok:
-                return True, "● 引擎 Key 已配置（识别+翻译）"
+                return True, "● 引擎配置就绪（识别+翻译）"
             missing = " / ".join(
                 name for name, ok in (("识别", asr_ok), ("翻译", mt_ok)) if not ok)
-            return False, f"● 缺 {missing} Key（分离式）"
-        # 一体化（R21-M5：顺序与 providers._resolve 实际优先级对齐——
-        # 档 → DASHSCOPE_API_KEY → 顶层 api_key；旧版先判顶层，env 存在
-        # 旧 key 时界面显示「已保存」实际连接仍用 env，误导用户）
-        if self._profile_key("qwen_livetranslate"):
-            return True, "● Key 已保存（引擎配置档）"
-        if os.environ.get(config.API_KEY_ENV, "").strip():
-            return True, "● Key 用环境变量（优先于本地保存）"
-        if (self.cfg.get("api_key") or "").strip():
-            return True, "● Key 已保存（本地 settings.json）"
-        return False, "● 未配置 Key"
+            return False, f"● 缺 {missing} 配置（端点/模型/Key 必填）"
+        # 一体化（P3：按所选引擎判 key）
+        pid = self.cfg.get("provider") or "qwen_livetranslate"
+        if pid == "qwen_livetranslate":
+            # R21-M5：顺序与 _resolve 对齐——档 → env → 顶层 api_key
+            if self._profile_key(pid):
+                return True, "● Key 已保存（引擎配置档）"
+            if os.environ.get("DASHSCOPE_API_KEY", "").strip():
+                return True, "● Key 用环境变量（优先于本地保存）"
+            if (self.cfg.get("api_key") or "").strip():
+                return True, "● Key 已保存（本地 settings.json）"
+            return False, "● 未配置 Key"
+        # Gemini / DeepL：档内 key → 该厂商 env
+        if self._engine_key_ready(pid):
+            return True, "● 引擎 Key 已配置"
+        return False, "● 未配置引擎 Key"
 
     def _has_any_key(self) -> bool:
         return self._key_status()[0]
 
-    # ---------- 翻译引擎卡片（Phase 1）----------
+    # ---------- 翻译引擎卡片（Phase 1 + P3）----------
     def _init_engine_card(self):
-        """按 registry 填充 ASR/MT 下拉并回显当前配置。"""
+        """按 registry 填充一体化引擎/ASR/MT 下拉并回显当前配置。"""
         from ..providers import registry as reg
+        # P3：一体化引擎下拉（Qwen / Gemini / DeepL）
+        self.cmb_engine.blockSignals(True)
+        self.cmb_engine.clear()
+        for spec in reg.iter_by_kind("integrated"):
+            self.cmb_engine.addItem(spec.display_name, spec.id)
+        pid = self.cfg.get("provider") or "qwen_livetranslate"
+        k = self.cmb_engine.findData(pid)
+        if k >= 0:
+            self.cmb_engine.setCurrentIndex(k)
+        self.cmb_engine.currentIndexChanged.connect(self._on_integrated_pick)
+        self.cmb_engine.blockSignals(False)
+
         self.cmb_asr.blockSignals(True)
         self.cmb_mt.blockSignals(True)
         self.cmb_asr.clear()
@@ -89,8 +140,8 @@ class ConsoleEngineCardMixin:
         self.cmb_engine_mode.blockSignals(True)
         self.cmb_engine_mode.setCurrentIndex(1 if mode == "separated" else 0)
         self.cmb_engine_mode.blockSignals(False)
-        asr_pid = self.cfg.get("asr_provider") or "siliconflow_sensevoice"
-        mt_pid = self.cfg.get("mt_provider") or "siliconflow_chat"
+        asr_pid = self.cfg.get("asr_provider") or "custom_openai_asr"
+        mt_pid = self.cfg.get("mt_provider") or "custom_openai"
         i = self.cmb_asr.findData(asr_pid)
         if i >= 0:
             self.cmb_asr.setCurrentIndex(i)
@@ -104,14 +155,120 @@ class ConsoleEngineCardMixin:
         self._sync_engine_visibility()
 
     def _sync_engine_visibility(self):
-        """分离式才显示 ASR/MT/Key 行；一体化折叠。"""
+        """一体化显示引擎下拉（非 Qwen 再显示引擎 Key）；分离式恒显示识别/翻译双三件套。"""
         sep = self.cmb_engine_mode.currentData() == "separated"
-        for w in (self.lab_asr, self.cmb_asr, self.lab_mt, self.cmb_mt,
-                  self.lab_ekey, self.edit_ekey, self.lab_mkey, self.edit_mkey):
+        for w in (self.lab_engine, self.cmb_engine):
+            w.setVisible(not sep)
+        sep_widgets = (
+            self.lab_asr, self.cmb_asr,
+            self.lab_aurl, self.edit_aurl,
+            self.lab_amodel, self.edit_amodel,
+            self.lab_ekey, self.edit_ekey,
+            self.lab_mt, self.cmb_mt,
+            self.lab_curl, self.edit_curl,
+            self.lab_cmodel, self.edit_cmodel,
+            self.lab_mkey, self.edit_mkey,
+        )
+        for w in sep_widgets:
             w.setVisible(sep)
         if sep:
+            # P5：切分离式时隐藏一体化专用引擎 Key 行（旧版从 Gemini/DeepL 切来会残留 +38px）
+            self.lab_ikey.setVisible(False)
+            self.edit_ikey.setVisible(False)
+            self._refresh_asr_fields()
             self._refresh_engine_key()
+            self._refresh_mt_fields()
             self._refresh_mt_key()
+        else:
+            self._refresh_integrated_key()
+        self._refresh_aure_hint()
+        if hasattr(self, "card_engine"):
+            self.card_engine.refresh_content_height()
+            self._sync_window_height()
+
+    def _profile_ro(self, pid: str) -> dict:
+        """只读取指定引擎当前档（不建占位）。"""
+        profs = self._engine_key_profiles_ro(pid)
+        idx = (self.cfg.get("provider_indices") or {}).get(pid, 0)
+        try:
+            idx = max(0, min(int(idx or 0), len(profs) - 1)) if profs else 0
+        except (TypeError, ValueError):
+            idx = 0
+        return profs[idx] if profs and isinstance(profs[idx], dict) else {}
+
+    def _custom_profile(self) -> dict:
+        """只读取当前选中 MT 自定义引擎档（兼容旧方法名）。"""
+        mt_pid = (self.cmb_mt.currentData()
+                  if hasattr(self, "cmb_mt") and self.cmb_mt.count() else "")
+        return self._profile_ro(mt_pid or self.cfg.get("mt_provider") or "custom_openai")
+
+    def _refresh_asr_fields(self):
+        asr_pid = self.cmb_asr.currentData() or "custom_openai_asr"
+        prof = self._profile_ro(asr_pid)
+        ph_url, ph_model, _ = _ASR_PLACEHOLDERS.get(
+            asr_pid, _ASR_PLACEHOLDERS["custom_openai_asr"])
+        self.edit_aurl.setPlaceholderText(ph_url)
+        self.edit_amodel.setPlaceholderText(ph_model)
+        for edit, key in ((self.edit_aurl, "base_url"), (self.edit_amodel, "model")):
+            val = prof.get(key) or ""
+            if edit.text() != val:
+                edit.setText(val)
+                edit.setModified(False)
+
+    def _refresh_mt_fields(self):
+        mt_pid = self.cmb_mt.currentData() or "custom_openai"
+        prof = self._profile_ro(mt_pid)
+        ph_url, ph_model, _ = _MT_PLACEHOLDERS.get(
+            mt_pid, _MT_PLACEHOLDERS["custom_openai"])
+        self.edit_curl.setPlaceholderText(ph_url)
+        self.edit_cmodel.setPlaceholderText(ph_model)
+        for edit, key in ((self.edit_curl, "base_url"), (self.edit_cmodel, "model")):
+            val = prof.get(key) or ""
+            if edit.text() != val:
+                edit.setText(val)
+                edit.setModified(False)
+
+    def _refresh_custom_fields(self):
+        self._refresh_mt_fields()
+
+    def _refresh_integrated_key(self):
+        """P3：一体化引擎 Key 框——Qwen 隐藏（用通用 API Key），其余显示。"""
+        pid = self.cmb_engine.currentData() or "qwen_livetranslate"
+        show = pid != "qwen_livetranslate"
+        self.lab_ikey.setVisible(show)
+        self.edit_ikey.setVisible(show)
+        if show:
+            key = self._profile_key(pid)
+            if self.edit_ikey.text() != key:
+                self.edit_ikey.setText(key)
+                self.edit_ikey.setModified(False)
+            from ..providers import registry as reg
+            spec = reg.get(pid)
+            envs = " / ".join(spec.env_keys) if spec and spec.env_keys else "对应环境变量"
+            self.edit_ikey.setPlaceholderText(f"留空则回退环境变量 {envs}")
+        if hasattr(self, "card_engine"):
+            self.card_engine.refresh_content_height()
+            self._sync_window_height()
+
+    def _refresh_aure_hint(self):
+        """P3（grill 分支②）：DeepL + 源语言=自动时给一行轻提示。
+
+        手选源语言（非 auto）时会话满足 Aure v2 加速条件，服务端自动
+        启用；仅提示不强制，选其他引擎/手选源语言时隐藏。"""
+        if not hasattr(self, "lab_aure_hint"):
+            return
+        pid = self.cmb_engine.currentData() or "qwen_livetranslate"
+        sep = self.cmb_engine_mode.currentData() == "separated"
+        show = (not sep and pid == "deepl_voice"
+                and (self.cfg.get("source_lang", "auto") == "auto"))
+        self.lab_aure_hint.setVisible(show)
+        if show:
+            self.lab_aure_hint.setText(
+                "提示：手选源语言（如英语）可启用 DeepL Aure v2 加速；"
+                "自动检测走标准引擎。")
+        if hasattr(self, "card_engine"):
+            self.card_engine.refresh_content_height()
+            self._sync_window_height()
 
     def _engine_key_profiles(self, pid: str | None = None) -> list:
         """取/建设置里某引擎的配置档列表（P1.5b：引擎卡片独立 key）。
@@ -137,60 +294,27 @@ class ConsoleEngineCardMixin:
         profs = cfgs.get(pid)
         return profs if isinstance(profs, list) else []
 
-    def _same_domain(self, reg, a: str, b: str) -> bool:
-        """两引擎【生效配置】的 base_url 是否同主机（R19-M5：旧版只看
-        registry 默认且手工切串——user@host 把戏/档内自定义端点全误判）。"""
-        if not a or not b:
-            return False
-        from ..providers import _same_host
-
-        def _url(pid):
-            spec = reg.get(pid)
-            url = (spec.defaults or {}).get("base_url", "") if spec else ""
-            profs = self._engine_key_profiles_ro(pid)
-            if profs:
-                idx = (self.cfg.get("provider_indices") or {}).get(pid, 0)
-                try:
-                    idx = max(0, min(int(idx or 0), len(profs) - 1))
-                except (TypeError, ValueError):
-                    idx = 0
-                p = profs[idx] if isinstance(profs[idx], dict) else {}
-                if (p.get("base_url") or "").strip():
-                    url = p["base_url"].strip()
-            return url
-        # R21 低-5：与解析层 _same_host 同口径（主机+端口）
-        return _same_host(_url(a), _url(b))
-
     def _refresh_engine_key(self):
-        """回显 ASR 当前档的 key（仅显示，不落盘）。"""
-        from ..providers import registry as reg  # noqa: F401
-        asr_pid = self.cmb_asr.currentData() or ""
-        mt_pid = self.cmb_mt.currentData() or ""  # noqa: F841
+        """回显 ASR 当前档的 key（仅显示，不落盘；与 MT 完全独立）。"""
+        asr_pid = self.cmb_asr.currentData() or "custom_openai_asr"
+        _, _, ph_key = _ASR_PLACEHOLDERS.get(
+            asr_pid, _ASR_PLACEHOLDERS["custom_openai_asr"])
+        self.edit_ekey.setPlaceholderText(ph_key)
         key = self._profile_key(asr_pid)
         if self.edit_ekey.text() != key:
             self.edit_ekey.setText(key)
             self.edit_ekey.setModified(False)
-            self.edit_ekey.setPlaceholderText("留空则回退环境变量 SILICONFLOW_API_KEY")
 
     def _refresh_mt_key(self):
-        """回显 MT 当前档的 key；同厂商时提示自动同步（只读展示 ASR 值）。
-
-        R18-H1：跨厂商（ASR=硅基、MT=智谱）时显示 MT 自己的档值；同厂商
-        则沿用 ASR 框的 key（占位提示跟随）。"""
-        from ..providers import registry as reg
-        asr_pid = self.cmb_asr.currentData() or ""
-        mt_pid = self.cmb_mt.currentData() or ""
-        same = self._same_domain(reg, asr_pid, mt_pid)
-        key = "" if same else self._profile_key(mt_pid)
+        """回显 MT 当前档的 key（P4：彻底独立、永远可编辑，不与 ASR 同步）。"""
+        mt_pid = self.cmb_mt.currentData() or "custom_openai"
+        _, _, ph_key = _MT_PLACEHOLDERS.get(
+            mt_pid, _MT_PLACEHOLDERS["custom_openai"])
+        self.edit_mkey.setPlaceholderText(ph_key)
+        key = self._profile_key(mt_pid)
         if self.edit_mkey.text() != key:
             self.edit_mkey.setText(key)
             self.edit_mkey.setModified(False)
-        # R19-M5：同域时设只读（旧版可键入但回车被静默丢弃，用户困惑）
-        self.edit_mkey.setReadOnly(same)
-        if same:
-            self.edit_mkey.setPlaceholderText("与识别 Key 同厂商：自动同步（不可单独填）")
-        else:
-            self.edit_mkey.setPlaceholderText("留空则回退环境变量 ZHIPU_API_KEY")
 
     def _profile_key(self, pid: str) -> str:
         profs = self._engine_key_profiles_ro(pid)   # R19-M6：只读
@@ -255,42 +379,25 @@ class ConsoleEngineCardMixin:
             self._restart_if_running()
 
     def _on_engine_key_edited(self):
-        """ASR Key 编辑完成：写入 ASR 当前档；与 ASR 同厂商域的 MT 档同步。
+        """ASR Key 编辑完成：仅写入 ASR 当前档（P4：不再联动任何 MT 档）。
 
-        R12-H1：跨厂商组合时硅基 key 不写进智谱档。
-        G-审计 H4：st.mutate 持锁局部改（不整包回滚其它设置）+ provider_indices
-        当前档 + 值不变不重连。
-        R18-M6：`editingFinished` 在失焦时也会触发（包括点「测试连接」）——
-        未实际编辑（isModified()==False）就直接返回，否则会把 ASR 框的值
-        覆盖掉同域 MT 档里另填的 key。"""
-        from ..providers import registry as reg
+        G-审计 H4：st.mutate 持锁局部改 + provider_indices 当前档 + 值不变不重连。
+        R18-M6：纯失焦（isModified()==False 且文本未变）直接返回。"""
         text = self.edit_ekey.text().strip()
         asr_pid = self.cmb_asr.currentData() or ""
-        mt_pid = self.cmb_mt.currentData() or ""
-        # R18-M6：未编辑（isModified False）且文本与已存值相同 → 纯失焦事件
-        # （点「测试连接」/切窗），直接返回，不能拿 ASR 框的值去覆盖同域 MT 档
         if not self.edit_ekey.isModified() and text == self._profile_key(asr_pid):
             return
-        targets = [asr_pid] if asr_pid else []
-        if (mt_pid and mt_pid != asr_pid
-                and self._same_domain(reg, asr_pid, mt_pid)):
-            targets.append(mt_pid)
         self.edit_ekey.setModified(False)
-        self._write_profile_key(targets, text)
-        self._refresh_mt_key()
+        self._write_profile_key([asr_pid] if asr_pid else [], text)
 
     def _on_mt_key_edited(self):
-        """MT Key 编辑完成（跨厂商时独立填写；同厂商忽略——跟随识别 Key）。"""
-        from ..providers import registry as reg
-        asr_pid = self.cmb_asr.currentData() or ""
+        """MT Key 编辑完成：仅写入 MT 当前档（P4：与识别 Key 彻底独立）。"""
         mt_pid = self.cmb_mt.currentData() or ""
         text = self.edit_mkey.text().strip()
         if not self.edit_mkey.isModified() and text == self._profile_key(mt_pid):
             return
         self.edit_mkey.setModified(False)
-        if not mt_pid or mt_pid == asr_pid or self._same_domain(reg, asr_pid, mt_pid):
-            return
-        self._write_profile_key([mt_pid], self.edit_mkey.text().strip())
+        self._write_profile_key([mt_pid] if mt_pid else [], text)
 
     def _on_engine_mode(self):
         mode = self.cmb_engine_mode.currentData()
@@ -306,8 +413,10 @@ class ConsoleEngineCardMixin:
         old = (self.cfg.get("asr_provider") or "", self.cfg.get("mt_provider") or "")
         self.cfg["asr_provider"] = asr_pid
         self.cfg["mt_provider"] = mt_pid
-        # 切换预设后回显该引擎档的 key（G-低）；同域/跨域决定 MT 框是否独立
+        # 切换协议后回显各自独立的端点/模型/Key 与官方占位提示
+        self._refresh_asr_fields()
         self._refresh_engine_key()
+        self._refresh_mt_fields()
         self._refresh_mt_key()
         if (asr_pid, mt_pid) == old:
             self.refresh_key_status()   # R20-M2：值未变也刷灯（档 key 可能刚改）
@@ -315,6 +424,95 @@ class ConsoleEngineCardMixin:
         st.update(asr_provider=asr_pid, mt_provider=mt_pid)
         self.refresh_key_status()
         self._restart_if_running()
+
+    # ---------- P3：一体化引擎选择 / 引擎 Key / 自定义 MT ----------
+    def _on_integrated_pick(self):
+        pid = self.cmb_engine.currentData() or "qwen_livetranslate"
+        old = self.cfg.get("provider") or "qwen_livetranslate"
+        self.cfg["provider"] = pid
+        self._refresh_integrated_key()
+        self._refresh_aure_hint()
+        self.refresh_key_status()
+        if pid == old:
+            return
+        st.update(provider=pid)
+        self._restart_if_running()
+
+    def _on_integrated_key_edited(self):
+        pid = self.cmb_engine.currentData() or "qwen_livetranslate"
+        if pid == "qwen_livetranslate":
+            return  # Qwen 用通用 API Key 框
+        text = self.edit_ikey.text().strip()
+        if not self.edit_ikey.isModified() and text == self._profile_key(pid):
+            return
+        self.edit_ikey.setModified(False)
+        self._write_profile_key([pid], text)
+
+    def _write_profile_fields(self, pid: str, base: str, model: str) -> None:
+        """持锁写入指定引擎当前档的 base_url/model（仅真有变化才落盘）。"""
+        if not pid:
+            return
+
+        def _mutate(data: dict) -> bool:
+            cfgs = data.setdefault("provider_configs", {})
+            indices = data.setdefault("provider_indices", {})
+            profs = cfgs.get(pid)
+            if not isinstance(profs, list) or not profs:
+                profs = [{}]
+            idx = indices.get(pid, 0)
+            try:
+                idx = max(0, min(int(idx or 0), len(profs) - 1))
+            except (TypeError, ValueError):
+                idx = 0
+            p = profs[idx] if isinstance(profs[idx], dict) else {}
+            profs[idx] = p
+            changed = False
+            if p.get("base_url") != base:
+                p["base_url"] = base
+                changed = True
+            if p.get("model") != model:
+                p["model"] = model
+                changed = True
+            cfgs[pid] = profs
+            indices.setdefault(pid, idx)
+            return changed
+
+        data, changed = st.mutate(_mutate)
+        self.cfg["provider_configs"] = data.get("provider_configs") or {}
+        self.cfg["provider_indices"] = data.get("provider_indices") or {}
+        self.refresh_key_status()
+        if changed:
+            self._restart_if_running()
+
+    def _on_asr_field_edited(self):
+        """自定义 ASR 端点/模型编辑完成 → 写入当前选中 ASR 引擎档。"""
+        sender = self.sender()
+        if sender is not None and not sender.isModified():
+            return
+        asr_pid = self.cmb_asr.currentData() or "custom_openai_asr"
+        base = self.edit_aurl.text().strip()
+        model = self.edit_amodel.text().strip()
+        prof = self._profile_ro(asr_pid)
+        if base == (prof.get("base_url") or "") and model == (prof.get("model") or ""):
+            return
+        self.edit_aurl.setModified(False)
+        self.edit_amodel.setModified(False)
+        self._write_profile_fields(asr_pid, base, model)
+
+    def _on_custom_field_edited(self):
+        """自定义 MT 端点/模型编辑完成 → 写入当前选中 MT 引擎档。"""
+        sender = self.sender()
+        if sender is not None and not sender.isModified():
+            return
+        mt_pid = self.cmb_mt.currentData() or "custom_openai"
+        base = self.edit_curl.text().strip()
+        model = self.edit_cmodel.text().strip()
+        prof = self._profile_ro(mt_pid)
+        if base == (prof.get("base_url") or "") and model == (prof.get("model") or ""):
+            return
+        self.edit_curl.setModified(False)
+        self.edit_cmodel.setModified(False)
+        self._write_profile_fields(mt_pid, base, model)
 
     def _on_engine_test(self):
         """后台线程测试当前引擎连通性（结果经 Qt Signal 回主线程显示）。
@@ -382,6 +580,9 @@ class ConsoleEngineCardMixin:
         if self.edit_key.text() != saved:
             self.edit_key.setText(saved)
         self.lbl_key_hint.setText("key 仅存本机 settings.json。")
+        if hasattr(self, "_refresh_engine_summary"):
+            self._refresh_engine_summary()
+            self._refresh_apikey_summary()
 
     # ---------- key ----------
     def _on_key_edited(self):
@@ -398,6 +599,9 @@ class ConsoleEngineCardMixin:
         mode = QLineEdit.Normal if shown else QLineEdit.Password
         self.edit_ekey.setEchoMode(mode)
         self.edit_mkey.setEchoMode(mode)
+        # P3：一体化引擎 Key 框跟随明/掩码
+        if hasattr(self, "edit_ikey"):
+            self.edit_ikey.setEchoMode(mode)
         # 极简几何眼两态切换：显示态睁眼、隐藏态闭眼（一条弧线）
         try:
             from PySide6.QtGui import QIcon

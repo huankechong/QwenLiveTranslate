@@ -381,22 +381,26 @@ class TestR21M3toM7:
 
         errs = []
         pipe = SeparatedPipeline(
-            FakeAsr(), OpenAICompatTranslator("", "m"),
+            FakeAsr(),
+            OpenAICompatTranslator("", "m", base_url="https://api.example.com/v1"),
             (lambda *a: None, lambda *a: None, lambda m: None,
              errs.append, lambda *a: None))
         assert not pipe.connect()
         assert errs and "翻译" in errs[0]
 
     def test_same_vendor_empty_asr_clears_mt(self, monkeypatch):
+        """P4 改写：同端点下 ASR key 为空不再清空 MT 独立 key，反之亦然。"""
         for env in ("SILICONFLOW_API_KEY", "ZHIPU_API_KEY"):
             monkeypatch.delenv(env, raising=False)
         from qwenlivetranslate import settings as st
         from qwenlivetranslate.providers import _resolve
         st.update(engine_mode="separated", provider_configs={
-            "siliconflow_sensevoice": [{"api_key": ""}],
-            "siliconflow_chat": [{"api_key": "sk-stale"}]},
-            asr_provider="siliconflow_sensevoice", mt_provider="siliconflow_chat")
-        assert _resolve(st.load(), "siliconflow_chat")["api_key"] == ""
+            "custom_openai_asr": [{"base_url": "https://api.openai.com/v1", "api_key": ""}],
+            "custom_openai": [{"base_url": "https://api.openai.com/v1", "api_key": "sk-mt"}]},
+            asr_provider="custom_openai_asr", mt_provider="custom_openai")
+        cfg = st.load()
+        assert _resolve(cfg, "custom_openai")["api_key"] == "sk-mt"
+        assert _resolve(cfg, "custom_openai_asr")["api_key"] == ""
 
     def test_profile_key_stripped(self, qapp):
         from qwenlivetranslate import settings as st
@@ -471,9 +475,10 @@ class TestR21Low:
         assert c._resp_text == {}, c._resp_text
 
     def test_same_host_different_port_not_same_vendor(self):
-        from qwenlivetranslate.providers import _same_host
-        assert not _same_host("http://127.0.0.1:8000/v1", "http://127.0.0.1:11434/v1")
-        assert _same_host("https://api.siliconflow.cn/v1", "https://api.siliconflow.cn/v1")
+        """P4 改写：同域 key 跟随工具函数（_same_host/_apply_same_vendor_key）已彻底移除。"""
+        from qwenlivetranslate import providers as P
+        assert not hasattr(P, "_same_host")
+        assert not hasattr(P, "_apply_same_vendor_key")
 
     def test_translate_skips_stale(self):
         from qwenlivetranslate.providers.mt.openai_compat import OpenAICompatTranslator

@@ -1,6 +1,6 @@
 # QwenLiveTranslate 项目交接文档
 
-> 生成日期：2026-09-24 ｜ 更新：2026-12-22（v1.3.0：src/ 包化 + God-class 拆分 + R22，220 测试全绿）｜ 目标读者：接手本项目的下一个 AI Agent 或人类开发者
+> 生成日期：2026-09-24 ｜ 更新：2026-12-26（v1.3.0 已发布；Unreleased：P3 多引擎扩展 + P4 分离式全自定义三协议，314 测试全绿）｜ 目标读者：接手本项目的下一个 AI Agent 或人类开发者
 > 配套记忆：`.workbuddy/memory/2026-*.md`（每日开发日志，含全部决策上下文）
 
 ---
@@ -9,13 +9,13 @@
 
 **Windows 实时同传字幕工具**：采集麦克风或系统声音（loopback），推流到云端实时引擎做"语音→翻译"，流式渲染到悬浮双语字幕条。两种引擎拓扑可选：
 
-- **一体化**（默认）：阿里云 DashScope `qwen3.8-livetranslate-flash-realtime` WebSocket 端到端；
-- **分离式**：VAD 分句 + 硅基流动 SenseVoice 批量 ASR + 免费 Chat 翻译（硅基 Qwen2.5-7B / 混元 MT / 智谱 GLM-4.7-Flash 任选）。
+- **一体化三选一**：阿里云 DashScope `qwen3.8-livetranslate-flash-realtime`（默认）/ Google `gemini-4-live-translate`（Live API v1beta WS，纯字幕）/ DeepL Voice v3（HTTP 建会话 + WS 推流；手选源语言时服务端自动启用 Aure v2 加速）；
+- **分离式（P4 全自定义三协议，已删预设）**：VAD 分句 + 批量 ASR（`custom_openai_asr` OpenAI `/audio/transcriptions` / `custom_gemini_asr` Gemini `generateContent` `inline_data`）+ MT（`custom_openai` / `custom_anthropic` `/v1/messages` / `custom_gemini` `generateContent`）；两端端点/模型/Key 彻底独立，无默认值、无环境变量回退、无同域跟随；旧硅基/智谱配置启动时自动一次性幂等迁移。
 
 PySide6 桌面应用 + PyInstaller 单文件 exe 发布。
 
 - 仓库：https://github.com/huankechong/QwenLiveTranslate（master 已推平，CI windows-latest + Python 3.13）
-- 状态：**v1.3.0 已发布**（2026-12-22，src/ 包化 + God-class 拆分 + R22 重构审计修复；前序 v1.2.1 含 R17~R21 五轮审计修复），220 测试全绿，21 轮审计完成
+- 状态：**v1.3.0 已发布**（2026-12-22，src/ 包化 + God-class 拆分 + R22 重构审计修复；前序 v1.2.1 含 R17–R21 五轮审计修复）；**Unreleased：P3 多引擎扩展 + P4 分离式全自定义三协议 + P5 控制台折叠分组已完成代码+桩测试**（314 测试全绿；真连验证待用户持 key 实测，发版等批准），21 轮审计完成
 - 定位双目标：开源热度（对标 SakiRinn/LiveCaptions-Translator 3746★）+ 作者作品集
 
 ## 2. 技术栈与依赖
@@ -43,7 +43,8 @@ qwen-livetranslate/
 │   │   ├── __init__.py   #     Console 重组 + main() + 符号重导出
 │   │   ├── ui.py         #     init_ui / apply_ui_from_cfg / 控件工厂
 │   │   ├── theme_sync.py #     主题/DWM 标题栏/_set_err/key 颜色
-│   │   ├── engine_card.py#     引擎卡片/配置档读写/同域判断/key 状态灯/测试连接
+│   │   ├── engine_card.py#     引擎卡片/配置档独立读写/双三件套/key 状态灯/测试连接
+│   │   ├── collapsible.py#     可折叠卡片容器+折叠 mixin（P5：三卡折叠/摘要/记忆/滚动区）
 │   │   ├── events.py     #     事件泵/utt_id 配对/延迟计时/入库/状态映射
 │   │   └── actions.py    #     节流重连/后台启停(_op_lock 序号)/交互/子窗/热键
 │   ├── overlay/          #   悬浮字幕窗包（CaptionOverlay 由 mixin 组合）
@@ -54,14 +55,15 @@ qwen-livetranslate/
 │   ├── controller.py     #   会话状态机（收尾引用计数+Condition/_atomic_start/
 │   │                     #     _connecting_client 握手可取消/ST_RECONNECTING）
 │   ├── realtime_client.py#   qwen3.8 WS 协议层（_connect_done 握手事件/null 防御）
-│   ├── providers/        #   多引擎抽象层（13+2 文件，零 PySide6 依赖）
+│   ├── providers/        #   多引擎抽象层（13+5 文件，零 PySide6 依赖：asr/http_batch+gemini_batch；mt/errors+openai_compat+anthropic_compat+gemini_compat）
 │   ├── capture.py        #   音频采集（原生声道下混/组均值重采样）
 │   ├── history.py / history_view.py    # 历史 SQLite + 窗
 │   ├── vocabulary.py / vocab_view.py   # 生词本（CJK 切段/NFC/casefold 搜索）+ 窗
-│   ├── settings.py       #   持久化（deepcopy DEFAULTS/深校验/RLock/锁外通知）
+│   ├── settings.py       #   持久化（deepcopy DEFAULTS/深校验/RLock/锁外通知/P4 一次性幂等迁移）
 │   ├── config.py theme.py
-├── tests/                # 206 测试（conftest 注入 src/；autouse 隔离+no_network）
-│   ├── test_r17~r21_audit.py  # 五轮审计修复回归
+├── tests/                # 314 测试（conftest 注入 src/；autouse 隔离+no_network）
+│   ├── test_r17–r21_audit.py  # 五轮审计修复回归
+│   ├── test_p3_engines.py / test_p4_custom_protocols.py
 │   └── test_r22_refactor_audit.py  # 重构审计修复（门面转发/路径分支断言）
 ├── docs/                 # HANDOFF.md（本文）/ MIGRATION.md
 ├── tools/make_icon.py    # 图标生成（输出到仓库根 app.ico）
@@ -103,7 +105,7 @@ pip install -r requirements.txt
 python main.py            # 或 start.bat（需已 setx key）
 
 # 测试（offscreen，无音频/key/外网要求）
-pytest tests/ -q          # 220 用例，约 38s（conftest 注入 src/）
+pytest tests/ -q          # 314 用例，约 41s（conftest 注入 src/）
 
 # 打包
 pyinstaller --noconfirm QwenLiveTranslate.spec
@@ -119,12 +121,15 @@ dist\QwenLiveTranslate.exe   # 约 64MB 单文件（含 freq_words.txt）
 | 项 | 位置 | 说明 |
 |---|---|---|
 | `DASHSCOPE_API_KEY` | 环境变量 | qwen 一体化 key 回退（第三级） |
-| `SILICONFLOW_API_KEY` | 环境变量 | 硅基流动 ASR/MT key 回退 |
-| `ZHIPU_API_KEY` / `GLM_API_KEY` | 环境变量 | 智谱 MT key 回退 |
-| settings.json | exe 旁 / 脚本同目录（只读时回退 %APPDATA%\QwenLiveTranslate） | DEFAULTS 白名单过滤——**新增任何 key 必须同步加进 DEFAULTS，否则 save 时静默丢弃**；load 会做类型校验（坏值回退默认） |
+| `GEMINI_API_KEY` | 环境变量 | Gemini 4 Live 一体化 key 回退（AI Studio 申请） |
+| `DEEPL_AUTH_KEY` | 环境变量 | DeepL Voice 一体化 key 回退（`:fx` 免费层自动走 api-free 域） |
+| `SILICONFLOW_API_KEY` / `ZHIPU_API_KEY` / `GLM_API_KEY` | 已废弃（P4） | 分离式预设删除后不再读取，全部自定义引擎无 env 回退 |
+| settings.json | exe 旁 / 脚本同目录（只读时回退 %APPDATA%\QwenLiveTranslate） | DEFAULTS 白名单过滤——**新增任何 key 必须同步加进 DEFAULTS，否则 save 时静默丢弃**；load 会做类型校验与 P4 老预设一次性幂等迁移 |
 | 关键键 | — | source/source_lang/lang/api_key/height/width/font_scale/max_lines/display_sentences/engine_mode/provider/asr_provider/mt_provider/provider_configs/provider_indices/vocab_freq_cutoff |
 
-**key 三级回退（R18/R19 定稿）**：`provider_configs[pid][provider_indices[pid]]` → 该厂商的环境变量（按 registry 的 env_keys）→ 仅 `qwen_livetranslate` 回退顶层 `api_key`（调用方 cfg 的顶层 key 优先于磁盘旧值）。`_resolve` 合并 registry defaults（model/base_url，纯空白不覆盖）；调用方显式带 `provider_configs`（含 `{}`）时一律以内联为准、不读盘。分离式 UI 有「识别 Key」「翻译 Key」两个独立输入框（同厂商自动跟随且只读，跨厂商独立填）；同域判定按【生效 base_url 的主机名】（urlsplit，含档内自定义端点）。
+**key 回退与独立性（P4 定稿）**：
+- 一体化：`provider_configs[pid][provider_indices[pid]]` → 该厂商环境变量（按 registry `env_keys`）→ 仅 `qwen_livetranslate` 回退顶层 `api_key`（调用方 cfg 顶层 key 优先于磁盘旧值）。`_resolve` 合并 registry `defaults`（纯空白不覆盖）；调用方显式带 `provider_configs`（含 `{}`）时一律以内联为准、不读盘。
+- 分离式（P4）：全部为自定义引擎（`custom_openai_asr` / `custom_gemini_asr`、`custom_openai` / `custom_anthropic` / `custom_gemini`），`defaults={}`、`env_keys=()`，**无环境变量回退、无顶层回退、无同域跟随**；识别与翻译的端点/模型/Key 各自独立必填、各自写档。
 
 **注意**：settings.json 含用户明文 key，**git 已忽略，永不入库**。
 
@@ -141,6 +146,9 @@ dist\QwenLiveTranslate.exe   # 约 64MB 单文件（含 freq_words.txt）
 9. **P2 生词本**：句终自动采集、A+B 去噪、浏览窗（最近/高频/搜索/删除）、Anki TSV 导出、存量清洗
 10. **R17~R21 审计修复**（见 CHANGELOG Unreleased 与本文件 §11 第 6 条）：逐项回归在 `tests/test_r17_audit.py` ~ `test_r21_audit.py`
 11. 开源基建：双语 README / CI / Issue 模板 / 社区规范 / 隐私声明 / 截图
+12. **P3 多引擎扩展（Unreleased）**：`providers/gemini_live.py` + `providers/deepl_voice.py` + mt `custom_openai`；UI 一体化引擎下拉（三选）+ 引擎 Key 框 + DeepL auto 源语言 Aure 提示；28 项桩测试 `tests/test_p3_engines.py`
+13. **P4 分离式全面自定义化（Unreleased）**：删 4 个硅基/智谱预设及同域跟随逻辑（`_apply_same_vendor_key`/`_same_host`/`_same_domain`），新增 `mt/anthropic_compat.py`（`/v1/messages`）、`mt/gemini_compat.py`（`generateContent`）、`asr/gemini_batch.py`（复用 `BatchAsrStream`，WAV base64 `inline_data`，20MB 上限）；`settings.migrate_legacy` 一次性幂等迁移老配置；UI 分离式恒显识别/翻译双三件套 + 官方端点/模型占位；46 项桩测试 `tests/test_p4_custom_protocols.py`
+14. **P5 控制台折叠分组（Unreleased）**：三卡可折叠（折叠头+实时摘要）、展开状态记忆（ui_collapsed 进 DEFAULTS+坏值回退）、引擎区 480px 滚动上限；全收起 392px/分离式引擎展开 769px；20 项桩测试 `tests/test_p5_collapsible.py`
 
 ## 8. 进行中 / 待办（按优先级）
 
@@ -200,7 +208,7 @@ dist\QwenLiveTranslate.exe   # 约 64MB 单文件（含 freq_words.txt）
 
 ```
 第 1 步：读本交接文档 + 记忆文件
-第 2 步：跑 pytest tests/ -q 确认 220 绿（基线健康检查）
+第 2 步：跑 pytest tests/ -q 确认 314 绿（基线健康检查）
 第 3 步：真机跑一遍 dist exe（R17 涉及 overlay 动画/启停/分离式关闭——见 §8 已完成待发）
 第 4 步：下一版按四件套（CHANGELOG / 版本号 / README / HANDOFF）+ 真机走查
 第 5 步：每次发版走既定节奏：测试→打包→真机验版本号→暂存→用户批三连→CI→Release
@@ -211,7 +219,7 @@ dist\QwenLiveTranslate.exe   # 约 64MB 单文件（含 freq_words.txt）
 ```bash
 git log --oneline -3          # 应见最近发布/修复提交
 git status --short            # 干净（无未提交/未跟踪文件）
-pytest tests/ -q              # 220 passed
+pytest tests/ -q              # 314 passed
 python -c "import config; print(config.__version__)"
 ```
 
@@ -220,8 +228,9 @@ python -c "import config; print(config.__version__)"
 | 服务 | 用途 | 依赖方式 |
 |------|------|---------|
 | 阿里云 DashScope | qwen3.8 同传 WS（一体化） | `wss://dashscope.aliyuncs.com/api-ws/v1/realtime` |
-| 硅基流动 | 分离式 ASR（SenseVoice）+ MT（Qwen2.5-7B / 混元 MT） | OpenAI 兼容协议（`/audio/transcriptions`、`/chat/completions`） |
-| 智谱 GLM | 分离式 MT（glm-4.7-flash） | OpenAI 兼容 `/chat/completions` |
+| Google Gemini | gemini-4-live-translate（一体化，Live API v1beta） | `wss://generativelanguage.googleapis.com/ws/...BidiGenerateContent` |
+| DeepL | Voice v3（一体化，Aure v2） | `https://api.deepl.com/v3/voice/realtime`（免费层 api-free）→ streaming_url WS |
+| 自定义分离式端点 | 分离式 ASR（OpenAI/Gemini 兼容）与 MT（OpenAI/Anthropic/Gemini 兼容） | 直连用户自填端点（`/audio/transcriptions`、`/chat/completions`、`/v1/messages`、`/v1beta/models/{model}:generateContent`） |
 | GitHub Actions | CI + Release 自动构建 | windows-latest + Py 3.13，打 tag 触发 release job |
 
 **无其他外部服务**。历史数据/设置/生词库全部本地。

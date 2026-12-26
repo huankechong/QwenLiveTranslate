@@ -324,11 +324,22 @@ class TestTrimFitsViewport:
 
 class TestPhase1Components:
     def test_registry_presets(self):
-        """P1：1 integrated + 1 asr + 3 mt（三免费翻译预设）。"""
+        """P4：3 integrated（qwen/gemini/deepl）+ 2 自定义 asr + 3 自定义 mt，无厂商预设。"""
         from qwenlivetranslate.providers import registry as reg
         assert len(reg.iter_by_kind("mt")) == 3
-        assert len(reg.iter_by_kind("asr")) == 1
-        assert len(reg.iter_by_kind("integrated")) == 1
+        assert len(reg.iter_by_kind("asr")) == 2
+        assert len(reg.iter_by_kind("integrated")) == 3
+        for old_id in ("siliconflow_sensevoice", "siliconflow_chat",
+                       "siliconflow_hunyuan_mt", "bigmodel_glm4flash"):
+            assert reg.get(old_id) is None, f"旧预设未删: {old_id}"
+        for pid in ("custom_openai_asr", "custom_gemini_asr",
+                    "custom_openai", "custom_anthropic", "custom_gemini"):
+            spec = reg.get(pid)
+            assert spec is not None
+            assert spec.defaults == {}
+            assert spec.env_keys == ()
+        assert reg.get("gemini_live_translate") is not None
+        assert reg.get("deepl_voice") is not None
 
     def test_translate_error_semantics(self):
         """错误分类：可重试（timeout/network/429/5xx）vs 永久（401/402/4xx）。"""
@@ -472,7 +483,9 @@ class TestPhase1Components:
         win.cmb_engine_mode.setCurrentIndex(1)
         qapp.processEvents()
         assert win.cmb_asr.isVisible() and win.cmb_mt.isVisible()
-        assert win.cmb_asr.count() >= 1 and win.cmb_mt.count() >= 3
+        assert win.edit_aurl.isVisible() and win.edit_amodel.isVisible()
+        assert win.edit_curl.isVisible() and win.edit_cmodel.isVisible()
+        assert win.cmb_asr.count() == 2 and win.cmb_mt.count() == 3
         from qwenlivetranslate import settings as st
         assert st.load().get("engine_mode") == "separated"
         # 还原默认（一体化）
@@ -484,7 +497,7 @@ class TestPhase1Components:
 
 class TestPhase15:
     def test_engine_key_editing_persists(self, qapp, tmp_path):
-        """P1.5b：引擎 Key 输入框写入选中预设的档（ASR+MT 同存）。"""
+        """P1.5b/P4：识别 Key 仅写入选中自定义 ASR 档（独立不写 MT 档、无顶层回退）。"""
         from qwenlivetranslate import settings as st
         from qwenlivetranslate import console as C
         win = C.Console()
@@ -496,13 +509,14 @@ class TestPhase15:
         win.edit_ekey.setText("sk-test-per-engine")
         win._on_engine_key_edited()
         pc = st.load().get("provider_configs") or {}
-        assert pc["siliconflow_sensevoice"][0]["api_key"] == "sk-test-per-engine"
-        assert pc["siliconflow_chat"][0]["api_key"] == "sk-test-per-engine"
-        assert pc["siliconflow_sensevoice"][0]["model"] == "FunAudioLLM/SenseVoiceSmall"
-        # 档 key 优先于顶层
+        assert pc["custom_openai_asr"][0]["api_key"] == "sk-test-per-engine"
+        assert "custom_openai" not in pc
+        # 档 key 优先于顶层；顶层 api_key 不泄给分离式自定义引擎
         from qwenlivetranslate.providers import _resolve
-        assert _resolve({"api_key": "sk-top"}, "siliconflow_sensevoice")["api_key"] \
+        assert _resolve({"api_key": "sk-top"}, "custom_openai_asr")["api_key"] \
             == "sk-test-per-engine"
+        assert _resolve({"api_key": "sk-top", "provider_configs": {}},
+                        "custom_openai_asr")["api_key"] == ""
         win.close()
 
     def test_test_connection_facade(self, no_network):
@@ -525,32 +539,30 @@ class TestPhase15:
 
 class TestR12Fixes:
     def test_key_no_cross_vendor_leak(self, qapp, tmp_path):
-        """R12-H1：跨厂商组合时 key 不串档（硅基 key 不进智谱档）。"""
+        """R12-H1/P4：识别与翻译 Key 彻底独立——即使同端点也绝不串档。"""
         from qwenlivetranslate import settings as st
         from qwenlivetranslate import console as C
+        st.update(engine_mode="separated",
+                  asr_provider="custom_openai_asr", mt_provider="custom_openai",
+                  provider_configs={
+                      "custom_openai_asr": [{"base_url": "https://api.openai.com/v1", "model": "whisper-1"}],
+                      "custom_openai": [{"base_url": "https://api.openai.com/v1", "model": "gpt-4o-mini"}],
+                  })
         win = C.Console()
         win.show()
         qapp.processEvents()
-        win.cmb_engine_mode.setCurrentIndex(1)
-        qapp.processEvents()
-        i = win.cmb_mt.findData("bigmodel_glm4flash")
-        win.cmb_mt.setCurrentIndex(i)
-        qapp.processEvents()
-        win.edit_ekey.setText("sk-sf-only")
+        win.edit_ekey.setText("sk-asr-only")
+        win.edit_ekey.setModified(True)
         win._on_engine_key_edited()
         pc = st.load().get("provider_configs") or {}
-        # 跨厂商：GLM 档完全不被创建（比空 key 更干净）
-        assert "bigmodel_glm4flash" not in pc
-        assert pc["siliconflow_sensevoice"][0]["api_key"] == "sk-sf-only"
-        # 同厂商仍同步
-        j = win.cmb_mt.findData("siliconflow_chat")
-        win.cmb_mt.setCurrentIndex(j)
-        qapp.processEvents()
-        win.edit_ekey.setText("sk-sf-both")
-        win._on_engine_key_edited()
+        assert pc["custom_openai_asr"][0]["api_key"] == "sk-asr-only"
+        assert (pc["custom_openai"][0].get("api_key") or "") == ""
+        win.edit_mkey.setText("sk-mt-only")
+        win.edit_mkey.setModified(True)
+        win._on_mt_key_edited()
         pc = st.load().get("provider_configs") or {}
-        assert pc["siliconflow_sensevoice"][0]["api_key"] == "sk-sf-both"
-        assert pc["siliconflow_chat"][0]["api_key"] == "sk-sf-both"
+        assert pc["custom_openai_asr"][0]["api_key"] == "sk-asr-only"
+        assert pc["custom_openai"][0]["api_key"] == "sk-mt-only"
         win.close()
 
     def test_non_json_response_classified_permanent(self):
@@ -568,7 +580,7 @@ class TestR12Fixes:
             def __exit__(self, *a):
                 return False
 
-        t = OpenAICompatTranslator("sk-x", "m")
+        t = OpenAICompatTranslator("sk-x", "m", base_url="https://api.example.com/v1")
         with mock.patch.object(OC, "safe_urlopen",
                                return_value=FakeResp(b"<html>err</html>")):
             try:

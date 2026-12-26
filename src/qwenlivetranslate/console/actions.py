@@ -113,6 +113,7 @@ class ConsoleActionsMixin:
             return
         self.cfg["source_lang"] = new
         st.update(source_lang=new)
+        self._refresh_aure_hint()   # P3：auto↔手选切换时更新 DeepL 加速提示
         self._restart_if_running()
 
     def _on_lang_changed(self, _idx):
@@ -214,6 +215,8 @@ class ConsoleActionsMixin:
         self.cfg[key] = value
         st.update(**{key: value})
         self.overlay.apply_cfg(self.cfg)
+        if hasattr(self, "_refresh_appearance_summary"):
+            self._refresh_appearance_summary()
 
     def _on_check(self, key, value):
         self.cfg[key] = value

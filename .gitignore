@@ -49,3 +49,10 @@ _*/
 # 图标生成脚本的临时产物（app.ico 是交付物，保留）
 icon_preview*.png
 icon_master*.png
+
+# pytest 工作区内 basetemp（避开本机临时目录清理钩子）
+.pytest_tmp/
+
+# pytest 各轮验证 basetemp（工作区内，避开 safe-delete 钩子）
+.pytest_*/
+.write_probe

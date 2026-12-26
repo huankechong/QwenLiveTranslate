@@ -204,7 +204,7 @@ class TestR20H2TeardownMachine:
 
 
 # ====================================================================
-# R20-H3：同域 MT 恒跟随 ASR key（解析层，无写盘副作用）
+# R20-H3（P4 改写）：识别/翻译 Key 彻底独立，不自动跟随、不互写
 # ====================================================================
 class TestR20H3SameVendorKey:
     def _clean_env(self, monkeypatch):
@@ -221,15 +221,15 @@ class TestR20H3SameVendorKey:
         qapp.processEvents()
         win.cmb_engine_mode.setCurrentIndex(1)
         qapp.processEvents()
-        win.edit_ekey.setText("sk-sf")
+        win.edit_ekey.setText("sk-asr")
         win.edit_ekey.setModified(True)
         win._on_engine_key_edited()
-        i = win.cmb_mt.findData("siliconflow_hunyuan_mt")
+        i = win.cmb_mt.findData("custom_gemini")
         win.cmb_mt.setCurrentIndex(i)
         qapp.processEvents()
         eng = build_engine(st.load(), (lambda *a: None,) * 5)
-        assert eng._worker.translator.api_key == "sk-sf"
-        assert eng._worker.translator.model == "tencent/Hunyuan-MT-7B"
+        assert eng._asr._client.api_key == "sk-asr"
+        assert eng._worker.translator.api_key == ""
         win.overlay.close(); win.close()
 
     def test_stale_mt_key_follows_new_asr_key(self, qapp, monkeypatch):
@@ -237,24 +237,21 @@ class TestR20H3SameVendorKey:
         from qwenlivetranslate import settings as st
         from qwenlivetranslate import console as C
         from qwenlivetranslate.providers import build_engine
+        st.update(engine_mode="separated",
+                  asr_provider="custom_openai_asr", mt_provider="custom_openai",
+                  provider_configs={
+                      "custom_openai_asr": [{"base_url": "https://api.openai.com/v1", "model": "whisper-1", "api_key": "sk-old"}],
+                      "custom_openai": [{"base_url": "https://api.openai.com/v1", "model": "gpt-4o-mini", "api_key": "sk-mt"}],
+                  })
         win = C.Console()
         win.show()
-        qapp.processEvents()
-        win.cmb_engine_mode.setCurrentIndex(1)
-        qapp.processEvents()
-        win.edit_ekey.setText("sk-old")
-        win.edit_ekey.setModified(True)
-        win._on_engine_key_edited()
-        # 跨厂商改 ASR key（chat 档残留旧值）
-        win.cmb_mt.setCurrentIndex(win.cmb_mt.findData("bigmodel_glm4flash"))
         qapp.processEvents()
         win.edit_ekey.setText("sk-new")
         win.edit_ekey.setModified(True)
         win._on_engine_key_edited()
-        win.cmb_mt.setCurrentIndex(win.cmb_mt.findData("siliconflow_chat"))
-        qapp.processEvents()
         eng = build_engine(st.load(), (lambda *a: None,) * 5)
-        assert eng._worker.translator.api_key == "sk-new", "同域 MT 残留旧 key"
+        assert eng._asr._client.api_key == "sk-new"
+        assert eng._worker.translator.api_key == "sk-mt", "改 ASR key 不得覆盖 MT 独立 key"
         win.overlay.close(); win.close()
 
     def test_cross_vendor_never_falls_back(self, monkeypatch):
@@ -262,8 +259,8 @@ class TestR20H3SameVendorKey:
         from qwenlivetranslate import settings as st
         from qwenlivetranslate.providers import build_engine
         st.update(engine_mode="separated", api_key="",
-                  provider_configs={"siliconflow_sensevoice": [{"api_key": "sk-sf"}]},
-                  asr_provider="siliconflow_sensevoice", mt_provider="bigmodel_glm4flash")
+                  provider_configs={"custom_openai_asr": [{"base_url": "https://api.openai.com/v1", "model": "whisper-1", "api_key": "sk-asr"}]},
+                  asr_provider="custom_openai_asr", mt_provider="custom_anthropic")
         eng = build_engine(st.load(), (lambda *a: None,) * 5)
         assert eng._worker.translator.api_key == ""
 
@@ -273,11 +270,11 @@ class TestR20H3SameVendorKey:
         from qwenlivetranslate.providers import build_engine
         st.update(engine_mode="separated", api_key="",
                   provider_configs={
-                      "siliconflow_sensevoice": [{"api_key": ""}],
-                      "bigmodel_glm4flash": [{"api_key": "sk-zp"}]},
-                  asr_provider="siliconflow_sensevoice", mt_provider="bigmodel_glm4flash")
+                      "custom_openai_asr": [{"base_url": "https://api.openai.com/v1", "model": "whisper-1", "api_key": ""}],
+                      "custom_openai": [{"base_url": "https://api.openai.com/v1", "model": "gpt-4o-mini", "api_key": "sk-mt"}]},
+                  asr_provider="custom_openai_asr", mt_provider="custom_openai")
         eng = build_engine(st.load(), (lambda *a: None,) * 5)
-        assert eng._worker.translator.api_key == "sk-zp"
+        assert eng._worker.translator.api_key == "sk-mt"
 
 
 # ====================================================================
@@ -464,11 +461,11 @@ class TestR20Validation:
     def test_non_str_profile_keys_dropped(self, qapp):
         from qwenlivetranslate import settings as st
         st.SETTINGS_PATH.write_text(json.dumps({
-            "provider_configs": {"siliconflow_sensevoice": [
+            "provider_configs": {"custom_openai_asr": [
                 {"api_key": 12345, "base_url": True, "model": 7}]},
             "engine_mode": "separated"}), encoding="utf-8")
         d = st.load()
-        assert d["provider_configs"]["siliconflow_sensevoice"] == [{}]
+        assert d["provider_configs"]["custom_openai_asr"] == [{}]
         from qwenlivetranslate import console as C
         win = C.Console()             # 不得启动即崩
         win.overlay.close(); win.close()
@@ -492,7 +489,7 @@ class TestR20Validation:
             def __exit__(self, *a):
                 return False
 
-        t = OC.OpenAICompatTranslator("sk-x", "m")
+        t = OC.OpenAICompatTranslator("sk-x", "m", base_url="https://api.example.com/v1")
         with mock.patch.object(OC, "safe_urlopen", return_value=FakeResp(b"[]")):
             ok, msg = t.test_connection()
             assert not ok
@@ -511,7 +508,8 @@ class TestR20Validation:
     def test_bad_prompt_is_permanent(self):
         from qwenlivetranslate.providers.mt.openai_compat import OpenAICompatTranslator
         from qwenlivetranslate.providers.mt.errors import TranslateError
-        t = OpenAICompatTranslator("sk-x", "m", prompt="translate {foo}")
+        t = OpenAICompatTranslator("sk-x", "m", base_url="https://api.example.com/v1",
+                                   prompt="translate {foo}")
         with pytest.raises(TranslateError) as ei:
             t.translate("hi", "en", "zh")
         assert ei.value.kind == "permanent"

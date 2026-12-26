@@ -312,6 +312,55 @@ def console_qss(t: dict) -> str:
         border-radius: {R_CARD}px;
     }}
 
+    /* ---- 可折叠卡片头（P5）---- */
+    QPushButton#collapseHeader {{
+        background: transparent;
+        border: none;
+        border-radius: {R_CARD - 1}px;
+        padding: 0px;
+        margin: 0px;
+        text-align: left;
+    }}
+    QPushButton#collapseHeader[collapsed="false"] {{
+        border-bottom-left-radius: 0px;
+        border-bottom-right-radius: 0px;
+        border-bottom: 1px solid {t['border']};
+    }}
+    QPushButton#collapseHeader:hover {{ background: {t['hover']}; }}
+    QPushButton#collapseHeader:pressed {{ background: {t['border']}; }}
+    QPushButton#collapseHeader:focus {{ border: none; }}
+    QLabel#collapseArrow {{
+        color: {t['fg_dim']};
+        font-size: 10px;
+        background: transparent;
+    }}
+    QLabel#collapseTitle {{
+        color: {t['fg']};
+        font-size: 12.5px;
+        font-weight: 600;
+        background: transparent;
+    }}
+    QLabel#collapseSummary {{
+        color: {t['fg_dim']};
+        font-size: 11px;
+        background: transparent;
+    }}
+    QWidget#collapseBody {{ background: transparent; }}
+    QScrollArea#collapseScroll {{
+        background: transparent;
+        border: none;
+    }}
+    QScrollArea#collapseScroll > QWidget > QWidget {{ background: transparent; }}
+    QScrollBar:vertical {{
+        background: transparent; width: 8px; margin: 2px;
+    }}
+    QScrollBar::handle:vertical {{
+        background: {t['border_strong']}; border-radius: {R_MICRO}px; min-height: 24px;
+    }}
+    QScrollBar::handle:vertical:hover {{ background: {t['fg_faint']}; }}
+    QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
+    QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
+
     /* ---- 按钮（统一 8px 圆角 / 500 字重 / 文字居中）---- */
     QPushButton {{
         background: {t['surface2']}; color: {t['fg']};

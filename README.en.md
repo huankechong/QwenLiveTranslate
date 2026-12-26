@@ -30,7 +30,7 @@ A real-time bilingual caption tool built on the **Qwen3.8-LiveTranslate-Flash-Re
 |---|---|
 | **Dual themes** | One-click sun/moon toggle in the title bar (preference remembered): teal→sky accent gradient (#14B8A6→#0EA5E9) with a cool neutral palette; overlay stays dark for readability over video |
 | Console | Source (mic / system audio), source language (auto / de / en / zh / ja / fr / es / ru) & target language, one-click start/stop with live status |
-| Key management | Paste keys in the console (masked input, stored locally in settings.json; falls back to env vars). Integrated: `DASHSCOPE_API_KEY`; separated: per-engine key input on the engine card (same-vendor ASR/MT auto-sync), or env vars `SILICONFLOW_API_KEY` / `ZHIPU_API_KEY` |
+| Key management | Paste keys in the console (masked input, stored locally in settings.json). Integrated per selected engine (falls back to env vars): Qwen `DASHSCOPE_API_KEY` / Gemini `GEMINI_API_KEY` / DeepL `DEEPL_AUTH_KEY` (Gemini/DeepL use the "Engine Key" field on the engine card). Separated (P4): fully custom protocols with **no presets, no env fallback, and no key syncing** — both ASR (endpoint/model/key) and MT (endpoint/model/key) must be filled independently |
 | Caption cleanup | **🗑 Clear captions** button / `Ctrl+Alt+Backspace` clears current + history lines |
 | **Self-healing connection** | Auto-reconnects on unexpected disconnect (backoff 5s/15s/45s, 3 attempts); captions preserved; multi-screen aware |
 | Real-time interpretation | Speech → source transcript (ASR) → translation, streamed bilingually |
@@ -38,12 +38,13 @@ A real-time bilingual caption tool built on the **Qwen3.8-LiveTranslate-Flash-Re
 | **Edge resize** | Drag left/right edges for width, bottom/corner for height (persisted on release; double-click restores auto height) |
 | Appearance tuning | Font scale 0.7~2.0× / opacity / line-count sliders live-adjusting (values shown instantly); show-original & latency toggles |
 | Caption trimming | `display_sentences` slider (1–10): sentences merged into paragraphs (CJK seamless, smart Latin spacing), oldest trimmed beyond the limit |
-| Multi-engine | Engine card in console: **Qwen integrated** (default) or **separated pipeline** (SiliconFlow SenseVoice ASR + 3 free translation engines: Qwen2.5 / Hunyuan-MT / GLM-4.7-Flash); one-click connection test, hot-switch while running |
+| Multi-engine | Engine card in console: **integrated, pick one of three** — Qwen (default) / **Gemini 4 Live Translate** (AI Studio key) / **DeepL Voice** (Aure v2: auto-enabled when source language is manually selected); or **separated fully-custom pipeline** (2 ASR protocols: custom OpenAI-compatible / custom Gemini-compatible; 3 MT protocols: custom OpenAI-compatible / custom Anthropic-compatible / custom Gemini-compatible; independent endpoint/model/key on both sides, works with DeepSeek/SiliconFlow/Zhipu/Ollama/vLLM; legacy SiliconFlow/Zhipu configs auto-migrate once on load); one-click connection test, hot-switch while running |
 | Vocabulary notebook | Auto-captures new words at sentence end (smart noise filter: top-5000 frequency words skipped, 75% noise removed in real classroom test); frequency ranking = review priority; one-click Anki TSV export (word + source sentence + translation) |
 | History | SQLite per final sentence; double-click row to copy; one-click Excel (.xlsx, real datetime cells & styled) or CSV export (UTF-8-BOM) |
 | Window memory | Caption position & size restored across launches |
 | Latency badge | Optional per-sentence latency display (toggle in console; overlay top-left) |
 | Dual sources | Microphone & system audio (WASAPI loopback) with 16 kHz resampling |
+| Collapsible cards | Engine / API Key / Appearance cards collapse via clickable header (arrow + live config summary); expand state persisted across restarts; all-collapsed ~392px, separated engine-expanded 769px fits on screen |
 | Settings persistence | settings.json next to the exe (whitelisted keys; auto-reconnect on changes) |
 | Hotkeys | See table below |
 
@@ -59,7 +60,7 @@ A real-time bilingual caption tool built on the **Qwen3.8-LiveTranslate-Flash-Re
 |---|---|
 | OS | Windows 10/11 (system audio uses WASAPI loopback) |
 | Python | 3.10+ (not needed for the exe) |
-| Network | Access to `dashscope.aliyuncs.com` |
+| Network | Access to the selected provider: `dashscope.aliyuncs.com` (Qwen) / `generativelanguage.googleapis.com` (Gemini) / `api.deepl.com` (DeepL) / your configured OpenAI-, Anthropic-, or Gemini-compatible endpoints (separated) |
 
 ```powershell
 pip install -r requirements.txt
@@ -114,6 +115,9 @@ After launch:
 | Symptom | Fix |
 |---|---|
 | "Key not set" | `setx DASHSCOPE_API_KEY "sk-xxx"` (open a **new** terminal afterwards); or paste into the console's Key field |
+| Separated engine 401/unauthorized or unreachable | Click "Test connection" to see whether ASR or MT failed. All separated entries are custom with **no env fallback and no key sync** — fill ASR and MT keys independently. Verify base URLs match the protocol (OpenAI-compatible base like `/v1` or `/v4`, Anthropic `https://api.anthropic.com`, Gemini `https://generativelanguage.googleapis.com`; trailing `/v1` or `/v1beta` are normalized automatically) |
+| Gemini/DeepL no captions or errors | Select the engine on the engine card, then fill the "Engine Key" field (or env vars `GEMINI_API_KEY` / `DEEPL_AUTH_KEY`). Get a Gemini key at [AI Studio](https://aistudio.google.com/apikey), a DeepL key from your DeepL account API page (`:fx` free-tier keys automatically use the api-free domain). For DeepL Aure v2 acceleration, **manually select the source language** (auto-detect uses the standard engine) |
+| Custom separated engine not working | Both ASR (OpenAI/Gemini-compatible) and MT (OpenAI/Anthropic/Gemini-compatible) require endpoint / model / key — **all six fields, no preset defaults, no env fallback**. The status indicator names which side is missing. Start local Ollama/vLLM before testing. Legacy SiliconFlow/Zhipu configs auto-migrate once on first load |
 | Connect/session timeout | Check network & key validity; RPM 10 — avoid rapid restarts |
 | No captions | Check the console's key dot is green and the session shows "ready"; speak into the mic (mic mode) or make sure audio is actually playing (system-audio mode); if still nothing, Stop → Start to reconnect |
 | Capture failure | Run `python src/qwenlivetranslate/capture.py --list-devices` (Bluetooth headsets must be connected to appear in loopback list) |
@@ -124,18 +128,18 @@ After launch:
 qwen-livetranslate/
 ├── main.py              # Entry: launches the console (injects src/ in source mode)
 ├── src/qwenlivetranslate/   # Application package
-│   ├── console/         # Graphical console (ui/theme_sync/engine_card/events/actions)
+│   ├── console/         # Graphical console (ui/theme_sync/engine_card/events/actions/collapsible)
 │   ├── overlay/         # Caption overlay (streaming/geometry/animation)
 │   ├── controller.py    # Session controller (teardown refcount, cancellable handshake, auto-reconnect)
 │   ├── realtime_client.py   # WebSocket protocol layer (qwen3.8 event routing)
-│   ├── providers/       # Engine abstraction (LiveEngine facade, registry, qwen + separated pipeline)
+│   ├── providers/       # Engine abstraction (LiveEngine facade, registry, qwen+gemini+deepl integrated + separated pipeline)
 │   ├── capture.py       # Audio capture (mic / loopback + resampling)
 │   ├── history.py / history_view.py     # History store (SQLite, CSV/xlsx) + window
 │   ├── vocabulary.py / vocab_view.py    # Vocabulary notebook (noise filter, Anki TSV) + window
 │   ├── settings.py      # settings.json persistence (deep coercion, atomic writes)
 │   ├── config.py        # Static config (endpoint/audio/hotkeys/version)
 │   └── theme.py         # Theme engine (tokens + QSS + geometric icons)
-├── tests/               # pytest suite (220 tests, offscreen, no devices needed)
+├── tests/               # pytest suite (314 tests, offscreen, no devices needed)
 ├── docs/                # HANDOFF.md / MIGRATION.md
 ├── tools/make_icon.py   # App icon generator (re-runnable)
 ├── samples/             # E2E test wav samples
@@ -174,7 +178,7 @@ See [CONTRIBUTING](./CONTRIBUTING.md) for conventions and PR workflow.
 
 ## Privacy
 
-- API keys stay on your machine (env var or local settings.json); connections go directly to the selected engine provider — integrated: Alibaba Cloud DashScope; separated: SiliconFlow (ASR/MT) and Zhipu GLM (MT). No third-party servers in between
+- API keys stay on your machine (env var or local settings.json); connections go directly to the selected engine provider — integrated: Alibaba Cloud DashScope / Google Gemini / DeepL; separated: your configured OpenAI-, Anthropic-, or Gemini-compatible endpoints (including local Ollama/vLLM or compatible providers such as SiliconFlow/Zhipu). No third-party servers in between
 - Translation history and the vocabulary notebook are stored in local SQLite only (`translation_history.db` / `vocabulary.db`), never uploaded
 - Audio is streamed to the selected engine for recognition/translation in real time, never written to disk
 

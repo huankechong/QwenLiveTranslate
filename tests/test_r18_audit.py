@@ -25,34 +25,37 @@ def _wait(cond, timeout=5.0, step=0.02):
 class TestR18H1Resolve:
     def _cfg(self, **kw):
         base = {"engine_mode": "separated", "api_key": "",
-                "asr_provider": "siliconflow_sensevoice",
-                "mt_provider": "bigmodel_glm4flash",
+                "asr_provider": "custom_openai_asr",
+                "mt_provider": "custom_openai",
                 "provider_configs": {}, "provider_indices": {}}
         base.update(kw)
         return base
 
     def test_preset_defaults_applied_and_no_dashscope_key_leak(self, monkeypatch):
-        """选智谱 GLM 时 model/base_url 必须来自该预设；顶层 DashScope key
-        不能泄给硅基/智谱。"""
-        for env in ("SILICONFLOW_API_KEY", "ZHIPU_API_KEY", "GLM_API_KEY"):
+        """P4：分离式自定义引擎无默认值、无 env 回退，顶层 DashScope key
+        也不能泄给 ASR/MT。"""
+        for env in ("SILICONFLOW_API_KEY", "ZHIPU_API_KEY", "GLM_API_KEY",
+                    "DASHSCOPE_API_KEY"):
             monkeypatch.delenv(env, raising=False)
         from qwenlivetranslate.providers import build_engine
         eng = build_engine(self._cfg(api_key="sk-dash-top"), (lambda *a: None,) * 5)
         t = eng._worker.translator
-        assert t.model == "glm-4.7-flash", "预设静默回落到硅基 Qwen2.5"
-        assert t.base_url == "https://open.bigmodel.cn/api/paas/v4"
-        assert t.api_key == "", "DashScope 顶层 key 被发给了智谱"
-        # ASR 侧也不应拿到 DashScope key
+        assert t.model == ""
+        assert t.base_url == ""
+        assert t.api_key == "", "DashScope 顶层 key 被发给了自定义 MT"
+        assert eng._asr._client.model == ""
+        assert eng._asr._client.base_url == ""
         assert eng._asr._client.api_key == ""
 
     def test_vendor_env_key_used(self, monkeypatch):
-        for env in ("SILICONFLOW_API_KEY", "GLM_API_KEY"):
-            monkeypatch.delenv(env, raising=False)
+        """P4：废弃分离式厂商 env 回退（SILICONFLOW/ZHIPU/GLM 一律不生效）。"""
+        monkeypatch.setenv("SILICONFLOW_API_KEY", "sk-sf-env")
         monkeypatch.setenv("ZHIPU_API_KEY", "sk-zhipu-env")
+        monkeypatch.setenv("GLM_API_KEY", "sk-glm-env")
         from qwenlivetranslate.providers import build_engine
         eng = build_engine(self._cfg(api_key="sk-dash-top"), (lambda *a: None,) * 5)
-        assert eng._worker.translator.api_key == "sk-zhipu-env"
-        assert eng._worker.translator.model == "glm-4.7-flash"
+        assert eng._asr._client.api_key == ""
+        assert eng._worker.translator.api_key == ""
 
     def test_qwen_top_key_fallback_still_works(self, monkeypatch):
         monkeypatch.delenv("DASHSCOPE_API_KEY", raising=False)
@@ -65,10 +68,15 @@ class TestR18H1Resolve:
     def test_inline_cfg_profiles_win(self, monkeypatch):
         monkeypatch.delenv("SILICONFLOW_API_KEY", raising=False)
         from qwenlivetranslate.providers import build_engine
-        cfg = self._cfg(mt_provider="bigmodel_glm4flash")
-        cfg["provider_configs"] = {"bigmodel_glm4flash": [{"api_key": "sk-prof"}]}
+        cfg = self._cfg(mt_provider="custom_anthropic")
+        cfg["provider_configs"] = {"custom_anthropic": [{
+            "base_url": "https://api.anthropic.com",
+            "model": "claude-sonnet-4-5",
+            "api_key": "sk-prof",
+        }]}
         eng = build_engine(cfg, (lambda *a: None,) * 5)
         assert eng._worker.translator.api_key == "sk-prof"
+        assert eng._worker.translator.model == "claude-sonnet-4-5"
 
 
 # ====================================================================
@@ -344,7 +352,7 @@ class TestR18M6KeyEditNoClobber:
         qapp.processEvents()
         win.cmb_engine_mode.setCurrentIndex(1)
         qapp.processEvents()
-        i = win.cmb_mt.findData("bigmodel_glm4flash")
+        i = win.cmb_mt.findData("custom_anthropic")
         win.cmb_mt.setCurrentIndex(i)
         qapp.processEvents()
         win.edit_ekey.setText("sk-sf")
@@ -354,8 +362,8 @@ class TestR18M6KeyEditNoClobber:
         win.edit_mkey.setModified(True)
         win._on_mt_key_edited()
         pc = st.load()["provider_configs"]
-        assert pc["siliconflow_sensevoice"][0]["api_key"] == "sk-sf"
-        assert pc["bigmodel_glm4flash"][0]["api_key"] == "sk-zhipu"
+        assert pc["custom_openai_asr"][0]["api_key"] == "sk-sf"
+        assert pc["custom_anthropic"][0]["api_key"] == "sk-zhipu"
         win.overlay.close(); win.close()
 
 

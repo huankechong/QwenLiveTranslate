@@ -1,12 +1,13 @@
-"""providers 包：多引擎抽象层（Phase 1：qwen 一体化 + 硅基流动分离式）。
+"""providers 包：多引擎抽象层（P4：一体化三引擎 + 分离式全自定义三协议）。
 
 build_engine(cfg, callbacks) 是 controller 的唯一工厂入口。
 callbacks = (on_source, on_translation, on_status, on_error, on_disconnect)
 ——签名与 controller._wire_callbacks() 现状完全一致，零适配。
 
 引擎模式（settings.engine_mode）：
-- integrated（默认）：单 provider（qwen_livetranslate）端到端 WS
-- separated：ASR（硅基流动 SenseVoice 批量）+ MT（openai_compat 系）自由组合
+- integrated（默认）：单 provider（qwen / gemini_live_translate / deepl_voice）
+- separated：自定义 ASR（OpenAI/Gemini 兼容）+ 自定义 MT（OpenAI/Anthropic/Gemini 兼容）
+  自由组合；端点/模型/Key 彻底独立、无预设默认、无环境变量回退
 """
 
 from __future__ import annotations
@@ -52,15 +53,12 @@ def _stored_profile(cfg: dict, pid: str) -> dict:
 def _resolve(cfg: dict, pid: str) -> dict:
     """取引擎生效配置：registry defaults 打底 → 档内字段覆盖 → key 回退链。
 
-    key 回退顺序（R18-H1：旧版把顶层 DashScope key 无条件填给所有引擎
-    且排在 env 之前——顶层存过 qwen key 时，分离式永远读不到
-    SILICONFLOW_API_KEY，还把 DashScope key 发给硅基/智谱，稳定 401）：
+    key 回退顺序（R18-H1；P4 移除分离式预设与同域跟随）：
       ① 档内 api_key
-      ② 该 provider 的 env_keys（SILICONFLOW_API_KEY / ZHIPU_API_KEY …）
+      ② 该 provider 的 env_keys（仅一体化引擎有 env_keys）
       ③ 仅 qwen_livetranslate 回退顶层旧 api_key（老用户平滑迁移）
     model / base_url 等非 key 字段：档内优先，缺省用 registry defaults
-    （旧版不合并 defaults → 智谱/混元预设静默回落成硅基流动的
-    Qwen2.5 模型，请求发错厂商——R18-H1 主诉）。"""
+    （分离式自定义项 defaults={}，无回退；纯空白不覆盖 defaults）。"""
     import os
 
     spec = registry.get(pid)
@@ -83,79 +81,66 @@ def _resolve(cfg: dict, pid: str) -> dict:
     if not (prof.get("api_key") or "").strip() and pid == "qwen_livetranslate":
         prof["api_key"] = (cfg.get("api_key") or "").strip()
     prof.setdefault("api_key", "")
-    return _apply_same_vendor_key(cfg, pid, prof)
-
-
-def _apply_same_vendor_key(cfg: dict, pid: str, prof: dict) -> dict:
-    """R21-M5：同厂商 MT 严格跟随 ASR 档 key（含空值）。
-
-    在 _resolve 末尾与 _build_separated 统一调用——旧版只在 build 时
-    同步，单独 _resolve(mt_pid)（测试连接/状态灯）仍读到残留旧 key。"""
-    spec = registry.get(pid)
-    if spec is None or spec.kind != "mt":
-        return prof
-    asr_pid = cfg.get("asr_provider") or "siliconflow_sensevoice"
-    if pid == asr_pid:
-        return prof
-    asr_spec = registry.get(asr_pid)
-    if asr_spec is None:
-        return prof
-    asr_prof = _resolve(cfg, asr_pid)
-    if _same_host(asr_prof.get("base_url", ""), prof.get("base_url", "")):
-        prof["api_key"] = asr_prof.get("api_key") or ""
     return prof
 
 
-def _same_host(url_a: str, url_b: str) -> bool:
-    """两个 base_url 是否同主机+同端口（R21 低-5：本机同 host 不同端口
-    部署——127.0.0.1:8000 ASR + 127.0.0.1:11434 MT——不得误判同厂商）。"""
-    import urllib.parse as _up
-
-    def _hp(u):
-        try:
-            p = _up.urlsplit(u or "")
-            port = p.port
-        except ValueError:
-            return None
-        if port is None:
-            port = {"https": 443, "http": 80}.get((p.scheme or "").lower())
-        return ((p.hostname or "").lower(), port)
-    a, b = _hp(url_a), _hp(url_b)
-    return a is not None and a == b and bool(a[0])
-
-
 def build_engine(cfg: dict, callbacks) -> LiveEngine:
-    """按 settings 组装引擎（integrated | separated 分派）。"""
+    """按 settings 组装引擎（integrated | separated 分派）。
+
+    P3：一体化支持多引擎（qwen / gemini_live_translate / deepl_voice），
+    按 provider id 分派到对应 LiveEngine 包装。"""
     mode = cfg.get("engine_mode", "integrated")
     if mode == "separated":
         return _build_separated(cfg, callbacks)
     pid = cfg.get("provider") or "qwen_livetranslate"
-    q_cfg = _resolve(cfg, pid)
+    prof = _resolve(cfg, pid)
+    common = dict(
+        source_lang=cfg.get("source_lang", "auto"),
+        api_key=prof.get("api_key") or None,
+        on_disconnect=callbacks[4],
+    )
+    if pid == "gemini_live_translate":
+        from .gemini_live import GeminiLiveEngine
+        return GeminiLiveEngine(
+            cfg.get("lang", "zh"), *callbacks[:4],
+            model=prof.get("model") or None,
+            ws_url=prof.get("ws_url") or None, **common)
+    if pid == "deepl_voice":
+        from .deepl_voice import DeepLVoiceEngine
+        return DeepLVoiceEngine(
+            cfg.get("lang", "zh"), *callbacks[:4],
+            session_url=prof.get("session_url") or None, **common)
+    # 默认 qwen 一体化
     return QwenEngine(
         cfg.get("lang", "zh"),
         *callbacks[:4],
-        voice=q_cfg.get("voice") or "Tina",
-        source_lang=cfg.get("source_lang", "auto"),
-        api_key=q_cfg.get("api_key") or None,
-        on_disconnect=callbacks[4],
-        model=q_cfg.get("model") or None,
-        ws_url=q_cfg.get("ws_url") or None,
+        voice=prof.get("voice") or "Tina",
+        model=prof.get("model") or None,
+        ws_url=prof.get("ws_url") or None,
+        **common,
     )
 
 
 def _build_separated(cfg: dict, callbacks) -> SeparatedPipeline:
-    from .asr.http_batch import HttpBatchAsr, BatchAsrStream
+    from .asr.gemini_batch import GeminiBatchAsr
+    from .asr.http_batch import BatchAsrStream, HttpBatchAsr
+    from .mt.anthropic_compat import AnthropicCompatTranslator
+    from .mt.gemini_compat import GeminiCompatTranslator
+    from .mt.openai_compat import OpenAICompatTranslator
 
-    asr_pid = cfg.get("asr_provider") or "siliconflow_sensevoice"
-    mt_pid = cfg.get("mt_provider") or "siliconflow_chat"
+    asr_pid = cfg.get("asr_provider") or "custom_openai_asr"
+    mt_pid = cfg.get("mt_provider") or "custom_openai"
     asr_cfg = _resolve(cfg, asr_pid)
     mt_cfg = _resolve(cfg, mt_pid)
-    asr_client = HttpBatchAsr(
+    lang = None if cfg.get("source_lang", "auto") == "auto" else cfg.get("source_lang")
+
+    # P4：分离式 ASR 全部自定义（无预设默认，端点/模型/Key 由用户档提供）
+    asr_cls = GeminiBatchAsr if asr_pid == "custom_gemini_asr" else HttpBatchAsr
+    asr_client = asr_cls(
         api_key=asr_cfg.get("api_key") or "",
-        model=asr_cfg.get("model") or "FunAudioLLM/SenseVoiceSmall",
-        base_url=asr_cfg.get("base_url") or "https://api.siliconflow.cn/v1",
-        language=None if cfg.get("source_lang", "auto") == "auto"
-                   else cfg.get("source_lang"),
+        model=asr_cfg.get("model") or "",
+        base_url=asr_cfg.get("base_url") or "",
+        language=lang,
     )
     asr_stream = BatchAsrStream(
         asr_client,
@@ -163,14 +148,20 @@ def _build_separated(cfg: dict, callbacks) -> SeparatedPipeline:
         on_status=callbacks[2],
         on_error=callbacks[3],
     )
-    # MT：openai_compat 家族（预设 defaults 决定 base_url/model；档内可覆盖）
-    from .mt.openai_compat import OpenAICompatTranslator
-    translator = OpenAICompatTranslator(
+
+    # P4：分离式 MT 三协议独立（无预设默认，端点/模型/Key 由用户档提供）
+    mt_kw = dict(
         api_key=mt_cfg.get("api_key") or "",
-        model=mt_cfg.get("model") or "Qwen/Qwen2.5-7B-Instruct",
-        base_url=mt_cfg.get("base_url") or "https://api.siliconflow.cn/v1",
+        model=mt_cfg.get("model") or "",
+        base_url=mt_cfg.get("base_url") or "",
         prompt=mt_cfg.get("prompt") or None,
     )
+    if mt_pid == "custom_anthropic":
+        translator = AnthropicCompatTranslator(**mt_kw)
+    elif mt_pid == "custom_gemini":
+        translator = GeminiCompatTranslator(**mt_kw)
+    else:
+        translator = OpenAICompatTranslator(**mt_kw)
     return SeparatedPipeline(
         asr_stream, translator, callbacks,
         source_lang=cfg.get("source_lang", "auto"),
